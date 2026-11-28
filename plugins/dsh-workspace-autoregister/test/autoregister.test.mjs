@@ -7,13 +7,17 @@
  * registration proves the sequential scan finished, so the missing registration
  * is asserted deterministically instead of through a sleep. The fake context
  * runs `ctx.effect` disposers through `harness.dispose()`.
+ *
+ * The dsh-superagent exclusion is exercised the same way: a ticket directory
+ * carries the full Workspace signature plus a `HANDOFF.md`, so the sentinel's
+ * registration proves the scan finished while the ticket directory stayed out.
  */
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
 import {
@@ -22,15 +26,19 @@ import {
   collectPathCandidates,
   Config,
   inject,
+  isSuperagentOwnedDirectory,
   matchesWorkspaceSignature,
   name as pluginName,
   nestedProjectRoot,
+  resolveDshHome,
 } from '../lib/index.js'
 
 const WAIT_TIMEOUT_MS = 2000
 const POLL_INTERVAL_MS = 5
 const CANDIDATE_CAP = 32
 const DIRECTORY_CAP = 32
+/** dsh-superagent's state directory, relative to the DSH home. */
+const SUPERAGENT_STATE_DIRECTORY = ['state', 'superagent']
 
 const EXPECTED_DEFAULT_CONFIG = {
   enabled: true,
@@ -39,6 +47,7 @@ const EXPECTED_DEFAULT_CONFIG = {
   requiredDirectories: ['plans', 'reports'],
   createSession: true,
   skipSessionDirectory: true,
+  skipSuperagentDirectories: true,
   scanAncestors: 3,
   registerProjectRoot: true,
   sendHandoff: true,
@@ -87,6 +96,80 @@ async function createWorkspaceDirectory(root, directoryName, options = {}) {
   for (const file of files) await writeFile(join(directory, file), '# file\n')
   for (const entry of directories) await mkdir(join(directory, entry), { recursive: true })
   return directory
+}
+
+/**
+ * Build a dsh-superagent ticket directory the way its executors leave one: the
+ * full Workspace signature, so the signature alone cannot tell it apart, plus
+ * the `HANDOFF.md` that would become a first Session's prompt.
+ */
+async function createTicketDirectory(parent, directoryName) {
+  const directory = await createWorkspaceDirectory(parent, directoryName)
+  await writeFile(join(directory, 'HANDOFF.md'), '# 交接\n\n继续执行这张工单。\n')
+  return directory
+}
+
+/** dsh-superagent's state directory under a DSH home, as the plugin derives it. */
+function stateDirectoryOf(dshHome) {
+  return join(dshHome, ...SUPERAGENT_STATE_DIRECTORY)
+}
+
+/**
+ * Run `body` with `DSH_HOME` and `HOME` replaced by the given values, restoring
+ * both afterwards so no later test inherits them.
+ */
+async function withEnvironment(overrides, body) {
+  const saved = {}
+  for (const [name, value] of Object.entries(overrides)) {
+    saved[name] = process.env[name]
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
+  try {
+    return await body()
+  } finally {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+}
+
+/**
+ * Drive one tool call through a fresh plugin and assert that only the sentinel
+ * Workspace came out of it. `arrange` builds the directories under test below
+ * the temp root and returns the row config and the paths to name; the sentinel
+ * Workspace is always named last, so its handoff prompt proves the serialized
+ * scan ran to the end.
+ *
+ * @param t - test context that owns the temp root.
+ * @param arrange - builds the scene; may return `config` (default `{ scanAncestors: 0 }`) and `paths`.
+ * @param options.environment - environment overrides for the call, given the temp root.
+ * @returns the root, the harness and the Session recorder.
+ */
+async function scanWithSentinel(t, arrange, options = {}) {
+  const root = await createTempRoot(t)
+  const sentinelDirectory = await createTicketDirectory(root, 'sentinel')
+  await writeFile(join(sentinelDirectory, 'HANDOFF.md'), '# handoff\n\nSENTINEL handoff.\n')
+  const { config = { scanAncestors: 0 }, paths } = await arrange(root)
+  const sessions = createSessionControllerRecorder()
+  const harness = createHarness({ services: { sessionController: sessions } })
+
+  await withEnvironment(options.environment?.(root) ?? {}, async () => {
+    apply(harness.ctx, validatedConfig(config))
+    harness.fire(toolExec({ paths: [...paths, sentinelDirectory] }))
+    await waitFor(() => sessions.prompts.length === 1, 'sentinel handoff prompt')
+    await flushEventLoop()
+  })
+
+  // The registry was never even asked about the excluded directories, and the
+  // one Session and one prompt belong to the sentinel.
+  assert.deepEqual(harness.registryCalls.create, [sentinelDirectory])
+  assert.deepEqual(harness.registryCalls.resolve, [sentinelDirectory])
+  assert.deepEqual(sessions.calls, [{ workspaceId: 'workspace-1' }])
+  assert.equal(sessions.prompts.length, 1)
+  assert.match(sessions.prompts[0].content[0].text, /SENTINEL handoff/)
+  return { root, harness, sessions, sentinelDirectory }
 }
 
 function sessionAgent(cwd) {
@@ -282,6 +365,8 @@ test('Config.validate keeps every provided value', () => {
     requiredDirectories: [],
     createSession: false,
     skipSessionDirectory: false,
+    skipSuperagentDirectories: false,
+    dshHome: '/custom/dsh-home',
     scanAncestors: 0,
     registerProjectRoot: false,
     sendHandoff: false,
@@ -296,12 +381,23 @@ test('Config.validate keeps every provided value', () => {
     requiredDirectories: [],
     createSession: false,
     skipSessionDirectory: false,
+    skipSuperagentDirectories: false,
+    dshHome: '/custom/dsh-home',
     scanAncestors: 0,
     registerProjectRoot: false,
     sendHandoff: false,
     handoffFile: 'HANDOFF.md',
     handoffMaxBytes: 1024,
   })
+
+  // A blank dshHome means "not configured", exactly like an omitted one, so the
+  // default resolution chain stays in charge.
+  for (const raw of [{ dshHome: '' }, { dshHome: '   ' }]) {
+    const blank = Config['~standard'].validate(raw)
+    assert.equal(blank.issues, undefined)
+    assert.equal('dshHome' in blank.value, false)
+    assert.deepEqual(blank.value, EXPECTED_DEFAULT_CONFIG)
+  }
 })
 
 test('Config.validate reports invalid values with issue paths', () => {
@@ -317,6 +413,9 @@ test('Config.validate reports invalid values with issue paths', () => {
     [{ enabled: 'yes' }, 'enabled', 'enabled must be a boolean'],
     [{ createSession: 1 }, 'createSession', 'createSession must be a boolean'],
     [{ skipSessionDirectory: 'no' }, 'skipSessionDirectory', 'skipSessionDirectory must be a boolean'],
+    [{ skipSuperagentDirectories: 'no' }, 'skipSuperagentDirectories', 'skipSuperagentDirectories must be a boolean'],
+    [{ dshHome: 42 }, 'dshHome', 'dshHome must be a string naming the DSH home directory'],
+    [{ dshHome: null }, 'dshHome', 'dshHome must be a string naming the DSH home directory'],
     [{ scanAncestors: -1 }, 'scanAncestors', 'scanAncestors must be an integer between 0 and 8'],
     [{ scanAncestors: 9 }, 'scanAncestors', 'scanAncestors must be an integer between 0 and 8'],
     [{ scanAncestors: 1.5 }, 'scanAncestors', 'scanAncestors must be an integer between 0 and 8'],
@@ -346,6 +445,70 @@ test('Config.validate reports invalid values with issue paths', () => {
   const unknownFirst = Config['~standard'].validate({ enabled: 'yes', bogus: 1 })
   assert.equal(unknownFirst.issues.length, 2)
   assert.deepEqual(unknownFirst.issues.map(issue => issue.path[0]), ['bogus', 'enabled'])
+})
+
+test('resolveDshHome prefers explicit config, then $DSH_HOME, then ~/.dsh', async () => {
+  assert.equal(resolveDshHome('/custom/home', { DSH_HOME: '/env/home' }), '/custom/home')
+  assert.equal(resolveDshHome('  /custom/home  ', {}), '/custom/home')
+  assert.equal(resolveDshHome(undefined, { DSH_HOME: '/env/home' }), '/env/home')
+  assert.equal(resolveDshHome(undefined, { DSH_HOME: '  /env/home  ' }), '/env/home')
+  // A blank value falls through to the next source, exactly like the plugin
+  // handbook's resolveDshHome(); the release app started from Finder has no
+  // DSH_HOME at all, so `~/.dsh` is what finds its state directory there.
+  assert.equal(resolveDshHome('   ', { DSH_HOME: '  ' }), join(homedir(), '.dsh'))
+  assert.equal(resolveDshHome(undefined, { DSH_HOME: undefined }), join(homedir(), '.dsh'))
+  assert.equal(resolveDshHome(undefined, {}), join(homedir(), '.dsh'))
+  // A leading `~` is expanded; `..` and a trailing slash are normalized away.
+  assert.equal(resolveDshHome('~/.dsh-dev2', {}), join(homedir(), '.dsh-dev2'))
+  assert.equal(resolveDshHome('/custom/../home/', {}), '/home')
+
+  // Without an environment argument the process environment is read.
+  await withEnvironment({ DSH_HOME: '/env/home' }, async () => {
+    assert.equal(resolveDshHome(), '/env/home')
+  })
+})
+
+test('isSuperagentOwnedDirectory matches ticket worktrees and the state directory only', () => {
+  const stateDirectory = stateDirectoryOf('/Users/me/.dsh')
+  const owned = path => isSuperagentOwnedDirectory(path, [stateDirectory])
+
+  // `<Workspace>/.dsh-superagent/work/<ticket>`, and anything below it.
+  for (const path of [
+    '/Users/me/proj/.dsh-superagent/work/eval-platform-x',
+    '/Users/me/proj/.dsh-superagent/work/eval-platform-x/reports',
+    '/Users/me/proj/.dsh-superagent/work/eval-platform-x/',
+    '/Users/me/proj/.dsh-superagent/work/../work/eval-platform-x/./plans',
+  ]) assert.equal(owned(path), true, path)
+
+  // At or below `<DSH home>/state/superagent`.
+  for (const path of [
+    stateDirectory,
+    `${stateDirectory}/eval-platform-x`,
+    `${stateDirectory}/eval-platform-x/notes/sub`,
+    `${stateDirectory}/../superagent/eval-platform-x/`,
+  ]) assert.equal(owned(path), true, path)
+
+  // Everything else: the Workspace that holds the ticket worktree, look-alike
+  // names, and neighbours of the state directory.
+  for (const path of [
+    '/Users/me/proj',
+    '/Users/me/proj/.dsh-superagent',
+    '/Users/me/proj/.dsh-superagent/work',
+    '/Users/me/proj/.dsh-superagent/workflow/notes',
+    '/Users/me/proj/tickets.dsh-superagent/work/eval-platform-x',
+    '/Users/me',
+    '/Users/me/.dsh',
+    '/Users/me/.dsh/state',
+    '/Users/me/.dsh/state/superagent-2/eval-platform-x',
+    '/Users/me/projects/eval-platform-x',
+  ]) assert.equal(owned(path), false, path)
+
+  // Every spelling of the state directory is honoured, and the marker needs none.
+  const alias = '/private/me/.dsh/state/superagent'
+  const canonicalTicket = '/private/me/.dsh/state/superagent/ticket'
+  assert.equal(isSuperagentOwnedDirectory(canonicalTicket, [stateDirectory]), false)
+  assert.equal(isSuperagentOwnedDirectory(canonicalTicket, [stateDirectory, alias]), true)
+  assert.equal(isSuperagentOwnedDirectory('/Users/me/proj/.dsh-superagent/work/ticket', []), true)
 })
 
 test('candidateDirectories returns the candidate followed by bounded ancestors', () => {
@@ -791,6 +954,136 @@ test('skipSessionDirectory compares canonical paths, not spellings', async t => 
 
   assert.deepEqual(harness.registryCalls.create, [sentinelDirectory])
   assert.deepEqual(harness.registryCalls.resolve, [sentinelDirectory])
+})
+
+test('a ticket worktree under .dsh-superagent/work/ is not registered', async t => {
+  await scanWithSentinel(t, async root => ({
+    paths: [await createTicketDirectory(root, 'proj/.dsh-superagent/work/eval-platform-x')],
+  }))
+})
+
+test('a ticket directory under <DSH home>/state/superagent is not registered', async t => {
+  await scanWithSentinel(t, async root => {
+    const ticketDirectory = await createTicketDirectory(root, 'state/superagent/eval-platform-x')
+    return {
+      config: { scanAncestors: 2, dshHome: root },
+      // The directory itself, and a file inside it that the ancestor scan
+      // would have walked up to the same directory.
+      paths: [ticketDirectory, join(ticketDirectory, 'reports', 'r1.md')],
+    }
+  })
+})
+
+test('$DSH_HOME relocates the excluded state directory', async t => {
+  await scanWithSentinel(t, async root => ({
+    paths: [await createTicketDirectory(root, 'dsh-home/state/superagent/eval-platform-x')],
+  }), { environment: root => ({ DSH_HOME: join(root, 'dsh-home') }) })
+})
+
+test('without DSH_HOME the excluded state directory is under ~/.dsh', async t => {
+  // The release app started from Finder has no DSH_HOME, so this is the path
+  // that hit the user: `os.homedir()` follows $HOME here.
+  await scanWithSentinel(t, async root => ({
+    paths: [await createTicketDirectory(root, '.dsh/state/superagent/eval-platform-x')],
+  }), { environment: root => ({ DSH_HOME: undefined, HOME: root }) })
+})
+
+test('a DSH home that is a symlink is matched by its real path', async t => {
+  // The registry stores canonical paths, so a ticket executor's Session cwd
+  // (and the tool arguments that repeat it) spells the directory the real way.
+  await scanWithSentinel(t, async root => {
+    await mkdir(join(root, 'home'), { recursive: true })
+    const ticketDirectory = await createTicketDirectory(root, 'home/state/superagent/eval-platform-x')
+    await symlink(join(root, 'home'), join(root, 'home-alias'), 'dir')
+    return {
+      config: { scanAncestors: 0, dshHome: join(root, 'home-alias') },
+      paths: [await realpath(ticketDirectory)],
+    }
+  })
+})
+
+test('a ticket directory spelled through a symlink is still not registered', async t => {
+  // No lexical rule knows this alias; the signature match asks where the
+  // directory really lives before anything durable happens.
+  await scanWithSentinel(t, async root => {
+    await mkdir(join(root, 'home'), { recursive: true })
+    await createTicketDirectory(root, 'home/state/superagent/eval-platform-x')
+    await symlink(join(root, 'home'), join(root, 'alias'), 'dir')
+    return {
+      config: { scanAncestors: 0, dshHome: join(root, 'home') },
+      paths: [join(root, 'alias', 'state', 'superagent', 'eval-platform-x')],
+    }
+  })
+})
+
+test('excluded directories do not use up the per-call directory budget', async t => {
+  // 11 candidates expand to 33 directories, all of them inside the state
+  // directory: more than the 32 the scan checks per call. The sentinel is
+  // still reached because an excluded directory is dropped before the cap.
+  await scanWithSentinel(t, async root => {
+    const paths = []
+    for (let index = 0; index < 11; index += 1) {
+      paths.push(await createTicketDirectory(root, `state/superagent/eval-platform-${index}/worker/ticket`))
+    }
+    return { config: { scanAncestors: 2, dshHome: root }, paths }
+  })
+})
+
+test('the Workspace that holds .dsh-superagent/ is registered, the ticket worktree is not', async t => {
+  const root = await createTempRoot(t)
+  const workspaceDirectory = await createWorkspaceDirectory(root, 'proj')
+  const ticketDirectory = await createTicketDirectory(workspaceDirectory, '.dsh-superagent/work/eval-platform-x')
+  const sessions = createSessionControllerRecorder()
+  const harness = createHarness({ services: { sessionController: sessions } })
+  // Four levels up from a file inside the ticket worktree sits the Workspace.
+  apply(harness.ctx, validatedConfig({ scanAncestors: 4 }))
+
+  harness.fire(toolExec({ path: join(ticketDirectory, 'README.md') }))
+  await waitFor(() => harness.registryCalls.create.length === 1, 'enclosing workspace creation')
+  await flushEventLoop()
+
+  assert.deepEqual(harness.registryCalls.create, [workspaceDirectory])
+  assert.deepEqual(harness.registryCalls.resolve, [workspaceDirectory])
+  assert.deepEqual(sessions.calls, [{ workspaceId: 'workspace-1' }])
+})
+
+test('an ordinary Workspace is registered exactly as before while the rule is on', async t => {
+  const root = await createTempRoot(t)
+  const workspaceDirectory = await createTicketDirectory(root, 'projects/demo-ws')
+  // A look-alike neighbour of the state directory is a Workspace of the user's.
+  const neighbourDirectory = await createWorkspaceDirectory(root, 'state/superagent-2/demo-ws')
+  const sessions = createSessionControllerRecorder()
+  const harness = createHarness({ services: { sessionController: sessions } })
+  apply(harness.ctx, validatedConfig({ scanAncestors: 0, dshHome: root }))
+
+  harness.fire(toolExec({ paths: [workspaceDirectory, neighbourDirectory] }))
+  // Registrations are serialized, so the second Workspace is created only
+  // after the first one's handoff prompt was sent.
+  await waitFor(() => harness.registryCalls.create.length === 2, 'both workspaces created')
+  await waitFor(() => sessions.prompts.length === 1, 'handoff prompt')
+  await flushEventLoop()
+
+  assert.deepEqual(harness.registryCalls.create, [workspaceDirectory, neighbourDirectory])
+  assert.deepEqual(sessions.calls, [{ workspaceId: 'workspace-1' }, { workspaceId: 'workspace-2' }])
+  assert.equal(sessions.prompts.length, 1)
+  assert.match(sessions.prompts[0].content[0].text, /继续执行这张工单/)
+  assert.deepEqual(harness.loggerCalls.warn, [])
+})
+
+test('skipSuperagentDirectories:false registers ticket directories again', async t => {
+  const root = await createTempRoot(t)
+  const worktreeTicket = await createTicketDirectory(root, 'proj/.dsh-superagent/work/eval-platform-x')
+  const stateTicket = await createTicketDirectory(root, 'state/superagent/eval-platform-y')
+  const sessions = createSessionControllerRecorder()
+  const harness = createHarness({ services: { sessionController: sessions } })
+  apply(harness.ctx, validatedConfig({ scanAncestors: 0, dshHome: root, skipSuperagentDirectories: false }))
+
+  harness.fire(toolExec({ paths: [worktreeTicket, stateTicket] }))
+  await waitFor(() => sessions.prompts.length === 2, 'both handoff prompts')
+  await flushEventLoop()
+
+  assert.deepEqual(harness.registryCalls.create, [worktreeTicket, stateTicket])
+  assert.deepEqual(sessions.calls, [{ workspaceId: 'workspace-1' }, { workspaceId: 'workspace-2' }])
 })
 
 test('the workingDirectory service supplies the session directory', async t => {

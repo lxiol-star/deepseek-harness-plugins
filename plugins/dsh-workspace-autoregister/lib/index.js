@@ -14,19 +14,40 @@
  * add-workspace flow makes — so the new row is usable immediately and is not
  * treated as empty by filters that hide empty Workspaces.
  *
+ * The signature says nothing about who owns a directory, and dsh-superagent's
+ * ticket executors scaffold theirs the same way (`AGENTS*.md` + `README.md` +
+ * `plans/` + `reports/` + `HANDOFF.md`), under a `.dsh-superagent/work/`
+ * directory or below `<DSH home>/state/superagent/`. Those directories are
+ * never registered: a worker's ticket directory is not the user's Workspace.
+ * This plugin cannot import dsh-superagent, so its marker is restated here.
+ *
  * @module dsh-workspace-autoregister
  */
 
 import { randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { readFile, readdir, realpath, stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 
 /** Git inspection timeout; a slow/missing git must not delay registration. */
 const GIT_TIMEOUT_MS = 2_500
+
+/**
+ * Path segment that marks a dsh-superagent ticket worktree, the same marker
+ * its own `isChildWorkspacePath()` goes by: `<Workspace>/.dsh-superagent/work/
+ * <ticket>`. Every path below it belongs to the ticket worker.
+ */
+const SUPERAGENT_WORK_MARKER = `${sep}.dsh-superagent${sep}work${sep}`
+
+/**
+ * dsh-superagent's state directory, relative to the DSH home: its database
+ * and, by default, the directories its ticket executors work in.
+ */
+const SUPERAGENT_STATE_DIRECTORY = ['state', 'superagent']
 
 /** Plugin name registered with the Loader. */
 export const name = 'workspace-autoregister'
@@ -42,6 +63,7 @@ const DEFAULT_CONFIG = {
   requiredDirectories: ['plans', 'reports'],
   createSession: true,
   skipSessionDirectory: true,
+  skipSuperagentDirectories: true,
   scanAncestors: 3,
   registerProjectRoot: true,
   sendHandoff: true,
@@ -95,7 +117,7 @@ export const Config = {
         requiredDirectories: [...DEFAULT_CONFIG.requiredDirectories],
       }
       const issues = []
-      const knownFields = new Set(['enabled', 'createSession', 'skipSessionDirectory', 'scanAncestors', 'registerProjectRoot', 'sendHandoff', 'handoffFile', 'handoffMaxBytes', ...CONFIG_NAME_FIELDS])
+      const knownFields = new Set(['enabled', 'createSession', 'skipSessionDirectory', 'skipSuperagentDirectories', 'dshHome', 'scanAncestors', 'registerProjectRoot', 'sendHandoff', 'handoffFile', 'handoffMaxBytes', ...CONFIG_NAME_FIELDS])
       for (const key of Object.keys(input)) {
         if (!knownFields.has(key)) issues.push({ message: `unknown config field '${key}'`, path: [key] })
       }
@@ -112,6 +134,20 @@ export const Config = {
         if (typeof input.skipSessionDirectory !== 'boolean') {
           issues.push({ message: 'skipSessionDirectory must be a boolean', path: ['skipSessionDirectory'] })
         } else config.skipSessionDirectory = input.skipSessionDirectory
+      }
+      if ('skipSuperagentDirectories' in input) {
+        if (typeof input.skipSuperagentDirectories !== 'boolean') {
+          issues.push({ message: 'skipSuperagentDirectories must be a boolean', path: ['skipSuperagentDirectories'] })
+        } else config.skipSuperagentDirectories = input.skipSuperagentDirectories
+      }
+      if ('dshHome' in input) {
+        const home = input.dshHome
+        if (typeof home !== 'string') {
+          issues.push({ message: 'dshHome must be a string naming the DSH home directory', path: ['dshHome'] })
+        } else if (home.trim() !== '') {
+          // A blank value means "not configured", exactly like an omitted one.
+          config.dshHome = home.trim()
+        }
       }
       if ('registerProjectRoot' in input) {
         if (typeof input.registerProjectRoot !== 'boolean') {
@@ -334,6 +370,94 @@ export async function nestedProjectRoot(directory) {
 }
 
 /**
+ * Resolve the DSH home the way `docs/plugin-development-handoff.md` §2.3
+ * prescribes: an explicitly configured directory, then a non-blank
+ * `$DSH_HOME`, then `~/.dsh`. The release app started from Finder carries no
+ * `DSH_HOME` variable, so that last fallback is what finds its state.
+ *
+ * @param configured - `dshHome` from the row config, when it was set.
+ * @param env - environment to read `DSH_HOME` from.
+ * @returns the absolute, lexically normalized DSH home.
+ */
+export function resolveDshHome(configured, env = process.env) {
+  const explicit = typeof configured === 'string' ? configured.trim() : ''
+  const fromEnvironment = typeof env.DSH_HOME === 'string' ? env.DSH_HOME.trim() : ''
+  const selected = explicit !== '' ? explicit
+    : fromEnvironment !== '' ? fromEnvironment
+      : join(homedir(), '.dsh')
+  return resolve(expandHome(selected))
+}
+
+/** Expand a leading `~`, which `path.resolve` would otherwise keep as a literal directory name. */
+function expandHome(value) {
+  if (value === '~') return homedir()
+  if (value.startsWith('~/') || value.startsWith('~\\')) return join(homedir(), value.slice(2))
+  return value
+}
+
+/**
+ * Every spelling of dsh-superagent's state directory this Host may meet: the
+ * lexical `<DSH home>/state/superagent` and, wherever `fs.realpath` can read
+ * it, the canonical one. The Workspace registry stores canonical paths, so a
+ * ticket executor's Session cwd — and the tool arguments that repeat it —
+ * spells a symlinked home the canonical way.
+ *
+ * @param dshHome - resolved DSH home.
+ * @returns absolute spellings of the state directory, the lexical one first.
+ */
+async function superagentStateDirectories(dshHome) {
+  const lexical = join(dshHome, ...SUPERAGENT_STATE_DIRECTORY)
+  const spellings = new Set([lexical])
+  const canonical = async target => realpath(target).catch(() => undefined)
+  const canonicalHome = await canonical(dshHome)
+  if (canonicalHome !== undefined) spellings.add(join(canonicalHome, ...SUPERAGENT_STATE_DIRECTORY))
+  const canonicalState = await canonical(lexical)
+  if (canonicalState !== undefined) spellings.add(resolve(canonicalState))
+  return spellings
+}
+
+/**
+ * Report whether a directory, as spelled, belongs to dsh-superagent rather
+ * than to a person: anything below a `.dsh-superagent/work/` directory, or at
+ * or below its state directory. Such a directory carries the Workspace
+ * signature like any other, so the signature alone would register a worker's
+ * ticket directory as the user's Workspace and start it a handoff Session.
+ *
+ * Only the directory itself is classified, never its ancestors: the Workspace
+ * that holds a `.dsh-superagent/` directory is the user's and is still
+ * registered. The check is lexical, so it costs no filesystem access.
+ *
+ * @param directory - absolute directory to classify.
+ * @param stateDirectories - spellings of `<DSH home>/state/superagent`.
+ * @returns `true` when the directory must not be registered.
+ */
+export function isSuperagentOwnedDirectory(directory, stateDirectories) {
+  const normalized = resolve(directory)
+  if (normalized.includes(SUPERAGENT_WORK_MARKER)) return true
+  for (const spelling of stateDirectories) {
+    const stateDirectory = resolve(spelling)
+    if (normalized === stateDirectory || normalized.startsWith(`${stateDirectory}${sep}`)) return true
+  }
+  return false
+}
+
+/**
+ * Second opinion for a directory that carries the Workspace signature: the
+ * same classification on its canonical path. The Workspace registry stores
+ * `fs.realpath` results, so a ticket directory reached through a symlink the
+ * lexical check does not know still ends up registered unless it is caught
+ * by where it really lives.
+ *
+ * @param directory - signature-matching absolute directory.
+ * @param stateDirectories - spellings of `<DSH home>/state/superagent`.
+ * @returns `true` when the canonical directory is dsh-superagent's.
+ */
+async function isSuperagentOwnedCanonicalDirectory(directory, stateDirectories) {
+  const canonical = await realpath(directory).catch(() => undefined)
+  return canonical === undefined ? false : isSuperagentOwnedDirectory(canonical, stateDirectories)
+}
+
+/**
  * Install the workspace scanner on the Host context.
  * @param ctx - plugin context carrying `workspaceRegistry` and, when composed, `sessionController`.
  * @param config - validated row config; defaults apply when omitted.
@@ -357,6 +481,17 @@ export function apply(ctx, config) {
     const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
     ctx.logger.warn('dsh-workspace-autoregister: %s (%s)', message, detail)
   }
+
+  /** Whether dsh-superagent-owned directories are left out of the registry. */
+  const skipSuperagentDirectories = settings.skipSuperagentDirectories === true
+  /**
+   * Spellings of dsh-superagent's state directory, looked up once in the
+   * background so activation never waits on the filesystem; empty while the
+   * rule is off.
+   */
+  const superagentState = skipSuperagentDirectories
+    ? superagentStateDirectories(resolveDshHome(settings.dshHome))
+    : Promise.resolve([])
 
   /** The directory the calling Session currently runs in, when known. */
   const sessionDirectory = (exec) => {
@@ -473,11 +608,15 @@ export function apply(ctx, config) {
     if (candidates.length === 0) return
     const sessionCwd = settings.skipSessionDirectory ? sessionDirectory(exec) : undefined
     const normalizedSessionCwd = sessionCwd === undefined ? undefined : resolve(sessionCwd)
+    const stateDirectories = skipSuperagentDirectories ? await superagentState : undefined
     const directories = new Set()
     for (const candidate of candidates) {
       for (const directory of candidateDirectories(candidate, settings.scanAncestors)) {
         if (directories.size >= MAX_DIRECTORIES) break
         if (normalizedSessionCwd !== undefined && resolve(directory) === normalizedSessionCwd) continue
+        // Dropped before the cap, so a listing of ticket directories cannot
+        // crowd a real Workspace out of this call's budget.
+        if (stateDirectories !== undefined && isSuperagentOwnedDirectory(directory, stateDirectories)) continue
         directories.add(directory)
       }
       if (directories.size >= MAX_DIRECTORIES) break
@@ -485,6 +624,10 @@ export function apply(ctx, config) {
     for (const directory of directories) {
       if (disposed || known.has(directory)) continue
       if (!(await matchesWorkspaceSignature(directory, settings))) continue
+      // The lexical check cannot see a symlink it was never told about, and
+      // only a signature match is worth a realpath: classify the directory by
+      // where it really lives before anything durable happens.
+      if (stateDirectories !== undefined && await isSuperagentOwnedCanonicalDirectory(directory, stateDirectories)) continue
       await register(directory)
     }
   }
