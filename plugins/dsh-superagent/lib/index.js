@@ -8680,6 +8680,7 @@ function tasksView(host) {
 		const summary = ticketSummary(ticket), startedAt = latestAssignment(ticket)?.startedAt;
 		const todos = summary.sessionId ? host.todos(summary.sessionId) : void 0;
 		const tool = summary.sessionId ? host.tool(summary.sessionId) : void 0;
+		const waiting = summary.sessionId ? host.waiting(summary.sessionId) : false;
 		return {
 			id: summary.id,
 			title: summary.title,
@@ -8693,7 +8694,8 @@ function tasksView(host) {
 			updatedAt: summary.updatedAt,
 			live: host.live(ticket),
 			...todos ? { todos } : {},
-			...tool ? { tool } : {}
+			...tool ? { tool } : {},
+			...waiting ? { waiting } : {}
 		};
 	}).sort((one, other) => taskRank(one) - taskRank(other) || other.updatedAt.localeCompare(one.updatedAt));
 	const count = (rank) => tasks.filter((task) => taskRank(task) === rank).length;
@@ -8923,6 +8925,7 @@ function routes(runtime) {
 			maxWorkers: runtime.store.settings().executor.maxWorkers,
 			openTickets: () => runtime.store.tickets.open(),
 			live: (ticket) => runtime.executor.running(ticket),
+			waiting: (sessionId) => runtime.sessions.waiting(sessionId),
 			todos: (sessionId) => runtime.sessions.todoList(sessionId),
 			tool: (sessionId) => runtime.sessions.toolNow(sessionId),
 			children: () => runtime.sessions.children(),
@@ -9613,6 +9616,8 @@ const CORE_TOOLS = [
 ];
 /** What a worker Session may call: the work tools, plus the tower protocol when this Host offers it. */
 const WORK_ALLOWED = [...WORK_TOOLS, ...TOWER_TOOLS];
+/** The Host's tool that puts a question to the operator and waits; a Session inside a call of it waits for an answer. */
+const ASK_USER_QUESTION = "ask_user_question";
 /** What the main Session is told when it would wait: what it waits for comes to it, and a waiting step holds back the next. */
 const NO_WAIT = "Reports, follow_up notices, new candidates and a background job's end with its output arrive by themselves as messages; end the turn instead of waiting for them.";
 /** What the main Session is told when it would wait on an agent of its own: that agent's message arrives by itself too. */
@@ -9667,6 +9672,11 @@ var Sessions = class {
 	* a todo list or a report can only say after the fact.
 	*/
 	runningTools = /* @__PURE__ */ new Map();
+	/**
+	* The approvals each loaded Session asked for that nobody has decided, by request id: an `approval/asked` of its log whose
+	* `approval/decided` has not followed. A derived cache like the todo lists, empty after a restart until the next ask.
+	*/
+	approvals = /* @__PURE__ */ new Map();
 	/** Every Session this plugin has decorated, which is how it knows the main Session's children without a service lookup. */
 	known = /* @__PURE__ */ new Set();
 	ctx;
@@ -9687,6 +9697,7 @@ var Sessions = class {
 			this.retryHealth.clear(agent.id);
 			this.todos.delete(agent.id);
 			this.runningTools.delete(agent.id);
+			this.approvals.delete(agent.id);
 			this.updateModelHealth();
 		});
 		ctx.on("session/event", (session, event) => {
@@ -9694,6 +9705,7 @@ var Sessions = class {
 			if (!agent) return;
 			const written = event;
 			this.observeTool(agent.id, written);
+			this.observeApproval(agent.id, written);
 			const binding = agent.session === session ? this.bindings.get(agent) : void 0;
 			if (!binding || binding.subagent) return;
 			this.retryHealth.observe(agent.id, event);
@@ -9898,6 +9910,24 @@ var Sessions = class {
 		};
 	}
 	/**
+	* Whether the Session waits for a person inside its turn: an approval it asked for that nobody decided, a question it is
+	* asking now, or one it asked that is still open to an answer. Read from the Session's log and from the Host's
+	* `userQuestions` projection, which folds the `ask_user_question` calls (a plan put to review and a permission prompt put
+	* as a question are both of them); false for a Session that is not loaded, and for a question on a Host without that
+	* projection.
+	*/
+	waiting(sessionId) {
+		if (this.approvals.has(sessionId) || this.runningTools.get(sessionId)?.name === ASK_USER_QUESTION) return true;
+		const session = this.ctx.agents.get(sessionId)?.session;
+		if (!session) return false;
+		try {
+			const state = this.projected(session, "userQuestions");
+			return Array.isArray(state?.questions?.active) && state.questions.active.length > 0;
+		} catch {
+			return false;
+		}
+	}
+	/**
 	* Tracks the tool a Session runs from its log: `tool/call` names it and stamps when, `tool/result` ends one. A step may run
 	* several calls at once and a result names no call, so the count is what decides when the Session is doing nothing.
 	*/
@@ -9925,6 +9955,29 @@ var Sessions = class {
 			since,
 			calls: (running?.calls ?? 0) + 1
 		});
+	}
+	/**
+	* Tracks the approvals a Session waits on from its log: `approval/asked` opens one under its id and `approval/decided`
+	* closes that id. A turn cannot end with a question still open — the Host pairs the two inside the turn — so a `turn/end`
+	* forgets any the process never saw decided, as a Session killed mid-ask would otherwise keep waiting for good.
+	*/
+	observeApproval(sessionId, event) {
+		const id = event.data?.id;
+		if (event.type === "turn/end") {
+			this.approvals.delete(sessionId);
+			return;
+		}
+		if (typeof id !== "string") return;
+		if (event.type === "approval/asked") {
+			const open = this.approvals.get(sessionId) ?? /* @__PURE__ */ new Set();
+			open.add(id);
+			this.approvals.set(sessionId, open);
+		} else if (event.type === "approval/decided") {
+			const open = this.approvals.get(sessionId);
+			if (!open) return;
+			open.delete(id);
+			if (!open.size) this.approvals.delete(sessionId);
+		}
 	}
 	/**
 	* The Sessions the main Session started for itself — a subagent, a teammate, a tower child — which no ticket owns. Read from
@@ -10024,11 +10077,19 @@ var Sessions = class {
 	routed(agent) {
 		try {
 			const presets = this.ctx.get("agentPresets");
-			const projections = this.ctx.get("sessionProjections");
-			return ((typeof presets?.presetForSession === "function" ? presets.presetForSession(agent.session) : projections?.stateOf?.(agent.session, "agentPreset")) ?? agent.session.header.agentPreset) === ROUTER_PRESET;
+			return ((typeof presets?.presetForSession === "function" ? presets.presetForSession(agent.session) : this.projected(agent.session, "agentPreset")) ?? agent.session.header.agentPreset) === ROUTER_PRESET;
 		} catch {
 			return false;
 		}
+	}
+	/**
+	* A projection the Host folds over a Session's log, read where the Host still offers the reader by key: undefined on a
+	* Host without the service or the projection. That reader is marked deprecated in the Host and the domain services offer
+	* no other for a Session's open questions, so only what the log cannot say comes from it — a question left answerable
+	* after its call returned — and it is no wait at all on a Host without it.
+	*/
+	projected(session, key) {
+		return this.ctx.get("sessionProjections")?.stateOf?.(session, key);
 	}
 	/**
 	* An Executor Session's tools: only the profile's work tools, which DSH requires to be known, and none once its ticket
