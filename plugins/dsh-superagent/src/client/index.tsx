@@ -1,5 +1,5 @@
 /** Browser plugin entry point registering the sidebar icons, the management panel, the task canvas, the task dock, and the Plugin Manager config view. */
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type { SidebarPanelIconOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar/client'
@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { PluginConfigViewProps } from '@deepseek-ai/dsh-client-ui-plugin-manager/client'
-import { PanelProvider } from './provider.tsx'
+import { PanelProvider, sessionStatusStore } from './provider.tsx'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { openKnownSession, SessionNavigationError } from '../navigation.ts'
@@ -66,10 +66,15 @@ function Mounted({ ctx, t }: { ctx: ClientContext; t: T }) {
   return <App t={t} openSession={openSession} deploymentForm={form} />
 }
 
-/** The task canvas panel; it shares the management panel's styles, polling and Session navigation. */
+/**
+ * The task canvas panel; it shares the management panel's styles, polling and Session navigation, and reads the Web UI's own
+ * Session status where the Host offers it, which is where the canvas says a worker's ended turn is still unread.
+ */
 function MountedCanvas({ ctx, t }: { ctx: ClientContext; t: T }) {
   const openSession = useOpenSession(ctx, t)
-  return <PanelProvider t={t} openSession={openSession}><CanvasPage /></PanelProvider>
+  // Looked up by service name, as `configForms` and `layout` are: a Host without the service draws no unread worker.
+  const sessionStatus = useMemo(() => sessionStatusStore(ctx), [ctx])
+  return <PanelProvider t={t} openSession={openSession} sessionStatus={sessionStatus}><CanvasPage /></PanelProvider>
 }
 
 /** The task dock of the main Session; its button opens the task canvas. Every composer prop the slot passes is handed on. */
@@ -82,7 +87,7 @@ function MountedDock(props: DockSlotProps & { ctx: ClientContext; t: T }) {
 }
 
 export const inject = ['slots', 'locale', 'sessions', 'uiWorkspace']
-/** Registers the panel, the task canvas, the task dock, the sidebar icons, and the Plugin Manager config view; `configForms` and `layout` are optional. */
+/** Registers the panel, the task canvas, the task dock, the sidebar icons, and the Plugin Manager config view; `configForms`, `layout` and `uiSession` are optional. */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-superagent: dictionaries')
   const t = ctx.locale.bind(NS)

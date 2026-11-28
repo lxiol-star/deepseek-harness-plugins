@@ -35,7 +35,8 @@ const runningTool = new Map([['worker-run', { name: 'read', since: at(9) }]])
 const children: ChildSession[] = [{ id: 'child-a', parentId: 'master', title: '读者', origin: 'subagent', live: true }]
 const host = (tickets: Ticket[], overrides: Partial<TasksHost> = {}): TasksHost => ({ masterId: 'master', active: true, paused: false,
   maxWorkers: 2, openTickets: () => tickets, live: item => live.has(item.id), todos: sessionId => todos.get(sessionId),
-  tool: sessionId => runningTool.get(sessionId), children: () => children, conversation: () => conversation, ...overrides })
+  tool: sessionId => runningTool.get(sessionId), waiting: () => false,
+  children: () => children, conversation: () => conversation, ...overrides })
 
 it('orders a running worker first, then what waits for a person, then the queue, then a worker between turns, then a ticket waiting for a Trigger', () => {
   expect([0, 3, 2, 1, 4]).toEqual([
@@ -63,6 +64,16 @@ it('lists the open tickets that are not dismissed in that order, each with its w
   expect('startedAt' in view.tasks[3]!).toBe(false)
   // What waits for the person says what they must do.
   expect(view.tasks[1]).toMatchObject({ id: 'answer', stage: 'person', action: 'answer', note: { text: '用哪种蓝？', error: false } })
+})
+
+it('carries what a worker\'s Session says beyond the ticket: that it waits for the operator inside its turn', () => {
+  // It is not the ticket's to know: to it the worker is working. It comes from the worker's own Session, by its id.
+  const view = tasksView(host(running, { waiting: sessionId => sessionId === 'worker-run' }))
+  const byId = Object.fromEntries(view.tasks.map(task => [task.id, task]))
+  // A worker that runs and waits for the operator keeps saying it runs.
+  expect(byId.run).toMatchObject({ id: 'run', stage: 'working', live: true, waiting: true })
+  // Nothing to say is said by leaving the field out, for every other worker and for a ticket with no worker yet.
+  for (const id of ['answer', 'review', 'queue', 'idle']) expect('waiting' in byId[id]!).toBe(false)
 })
 
 it('returns every open ticket, however many there are, and reads the main Session as idle when it is', () => {
@@ -122,14 +133,17 @@ function serve(runtime: Partial<Record<keyof HttpHost, unknown>>) {
 it('answers the task list from the store, the executor and the sessions, and carries a question to the main Session', async () => {
   const ask = vi.fn(), stored = ticket('abc', { title: '修复登录', assignments: [started] })
   const call = serve({ masterId: 'master', store: { tickets: { open: () => [stored], get: (id: string) => id === 'abc' ? stored : undefined },
-    settings: () => ({ paused: true, executor: { maxWorkers: 3 } }) }, executor: { running: (item: Ticket) => item.id === 'abc' },
+    settings: () => ({ paused: true, executor: { maxWorkers: 3 } }) },
+    executor: { running: (item: Ticket) => item.id === 'abc' },
     sessions: { active: () => false, todoList: () => undefined, toolNow: (id: string) => id === 'worker-abc' ? { name: 'bash', since: 'now' } : undefined,
+      waiting: (id: string) => id === 'worker-abc',
       children: () => [{ id: 'child-a', parentId: 'master', title: '读者', origin: 'subagent', live: true }],
       conversation: () => [], ask } })
   const read = await call('GET', 'tasks')
   expect(read.status).toBe(200)
+  // What the worker's Session says comes from the sessions, as its running state comes from the executor.
   expect(read.body).toMatchObject({ masterId: 'master', active: false, paused: true, maxWorkers: 3, running: 1, awaiting: 0, total: 1,
-    tasks: [{ id: 'abc', title: '修复登录', live: true, sessionId: 'worker-abc', tool: { name: 'bash', since: 'now' } }],
+    tasks: [{ id: 'abc', title: '修复登录', live: true, sessionId: 'worker-abc', tool: { name: 'bash', since: 'now' }, waiting: true }],
     children: [{ id: 'child-a', parentId: 'master', title: '读者', origin: 'subagent', live: true }], conversation: [] })
   const asked = await call('POST', 'tasks/abc/ask', { question: '  到哪一步了？ ' })
   expect(asked).toEqual({ status: 200, body: { delivered: 'queued' } })

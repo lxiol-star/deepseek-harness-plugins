@@ -1794,6 +1794,53 @@ it('reads the tool a Session runs from its log, and stops when the call returns'
   expect(runtime.sessions.toolNow(sessionId)).toBeUndefined()
 })
 
+it('says a Session waits for the operator while an approval of its own is open, a question is being asked, or one stays open to an answer', async () => {
+  const { sessionId } = await acceptedTicket()
+  // The Host's projection of a Session's `ask_user_question` calls: what it keeps is a question still answerable after its call
+  // returned, which the log alone does not say. A service is provided as the Host starts, so the runtime starts over it.
+  let open: unknown[] = [], broken = false
+  const stateOf = vi.fn((_session: unknown, key: string) => {
+    if (key !== 'userQuestions') return undefined
+    if (broken) throw new Error('projection unavailable')
+    return { questions: { active: open } }
+  })
+  services.sessionProjections = { stateOf }
+  await (await restart()).ready
+  const ctx = (runtime as unknown as { ctx: Context }).ctx
+  const agent = agents.get(sessionId)! as unknown as { session: Parameters<Context['emit']>[1] }
+  const emit = (type: string, data: unknown = {}, time = 1_700_000_000_000) => ctx.emit('session/event', agent.session, { type, time, data } as never)
+  expect(runtime.sessions.waiting(sessionId)).toBe(false)
+  // A permission question the Session put: asked, and not yet decided.
+  emit('approval/asked', { id: 'apr-1', toolName: 'bash' })
+  expect(runtime.sessions.waiting(sessionId)).toBe(true)
+  emit('approval/decided', { id: 'apr-1', outcome: 'allowed-once' })
+  expect(runtime.sessions.waiting(sessionId)).toBe(false)
+  // Two asks at once wait until the last is decided.
+  emit('approval/asked', { id: 'apr-2', toolName: 'bash' })
+  emit('approval/asked', { id: 'apr-3', toolName: 'write' })
+  emit('approval/decided', { id: 'apr-2', outcome: 'rejected' })
+  expect(runtime.sessions.waiting(sessionId)).toBe(true)
+  emit('turn/end')
+  // A turn cannot end with a question still open, so its end forgets one this process never saw decided.
+  expect(runtime.sessions.waiting(sessionId)).toBe(false)
+  // A question the Session is asking now, under the schema that holds the call until it is answered.
+  emit('tool/call', { name: 'ask_user_question' })
+  expect(runtime.sessions.waiting(sessionId)).toBe(true)
+  emit('tool/result')
+  expect(runtime.sessions.waiting(sessionId)).toBe(false)
+  // One asked under the timed schema stays answerable after its call returned: only the Host's projection knows.
+  open = [{ callId: 'call-1', state: 'continued', questions: [] }]
+  expect(runtime.sessions.waiting(sessionId)).toBe(true)
+  open = []
+  expect(runtime.sessions.waiting(sessionId)).toBe(false)
+  // The projection is read for the Session asked about, and for no other key.
+  expect(stateOf).toHaveBeenLastCalledWith(agent.session, 'userQuestions')
+  // A Session the Host has not loaded waits for nobody, and a projection that cannot be read is no wait either.
+  expect(runtime.sessions.waiting('worker-nobody')).toBe(false)
+  broken = true
+  expect(runtime.sessions.waiting(sessionId)).toBe(false)
+})
+
 it('reports the child Sessions the main Session started itself, and only those', async () => {
   // Two children of the main Session and one of somebody else, as DSH stamps them in the session header.
   for (const id of ['child-a', 'child-b', 'child-x']) {

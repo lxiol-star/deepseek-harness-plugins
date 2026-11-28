@@ -4,9 +4,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { TaskView, TasksView } from '../src/client/api.ts'
-import { CanvasPage, curveMiddle, edgePath, elbowPath, fitView, readLayout, routeEdges, union, zoomAbout } from '../src/client/canvas.tsx'
+import { CanvasPage, centerOn, curveMiddle, edgePath, elbowPath, fitView, readLayout, routeEdges, union, zoomAbout } from '../src/client/canvas.tsx'
 import { zh } from '../src/client/locales.ts'
-import { PanelProvider } from '../src/client/provider.tsx'
+import { workerTags } from '../src/client/marks.ts'
+import { completionUnread, PanelProvider, sessionStatusStore, type SessionStatusStore } from '../src/client/provider.tsx'
 import { all, click, settle, translator, type as typeInto } from './fixtures/panel.tsx'
 import { server, usePanelServer } from './fixtures/panel-server.ts'
 
@@ -30,11 +31,12 @@ beforeEach(() => stored.clear())
 let root: Root | undefined, container: HTMLElement | undefined
 const opened = vi.fn(async (_id: string) => {})
 function unmount() { act(() => { root?.unmount() }); root = undefined; container?.remove() }
-async function mount({ intervalMs = 60000 }: { intervalMs?: number } = {}) {
+async function mount({ intervalMs = 60000, sessionStatus }: { intervalMs?: number; sessionStatus?: SessionStatusStore } = {}) {
   unmount()
   container = document.createElement('div'); document.body.append(container)
   root = createRoot(container)
-  await act(async () => { root!.render(<PanelProvider t={translator(zh)} openSession={opened}><CanvasPage intervalMs={intervalMs} /></PanelProvider>) })
+  // Without a Session status store, as the test Host has none, the canvas is what a Host without `uiSession` sees.
+  await act(async () => { root!.render(<PanelProvider t={translator(zh)} openSession={opened} sessionStatus={sessionStatus}><CanvasPage intervalMs={intervalMs} /></PanelProvider>) })
   await settle()
 }
 usePanelServer(unmount)
@@ -355,6 +357,156 @@ it('fits a plane that holds more than the viewport can show at its own size', ()
   // The bottom of the last card lands inside the viewport.
   const bottom = (60 + 14 * 132 + 120) * view.scale + view.y
   expect(bottom).toBeLessThanOrEqual(800)
+})
+
+it('puts a waiting worker first, and wears nothing on a worker with nothing to say', () => {
+  // Both at once wear both, the wait first.
+  expect(workerTags({ unread: true, waiting: true }).map(tag => tag.key)).toEqual(['canvas.workerWaiting', 'canvas.workerUnread'])
+  expect(workerTags({ unread: true, waiting: false }).map(tag => tag.key)).toEqual(['canvas.workerUnread'])
+  expect(workerTags({ unread: false, waiting: true }).map(tag => tag.key)).toEqual(['canvas.workerWaiting'])
+  expect(workerTags({ unread: false, waiting: false })).toEqual([])
+  // The view that takes a plane point to the middle of the viewport keeps the scale the plane has.
+  expect(centerOn({ x: 24, y: 24, scale: 0.5 }, 1000, 400, 800, 600)).toEqual({ x: -100, y: 100, scale: 0.5 })
+})
+
+/** A stand-in for the Web UI's store of Session status: what it answers, and whom it tells when that changes. */
+function statusStore(initial: unknown) {
+  let snapshot = initial
+  const listeners = new Set<() => void>()
+  const store: SessionStatusStore = {
+    subscribe: vi.fn((listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }),
+    getSnapshot: vi.fn(() => snapshot),
+  }
+  return { store, listeners, set(next: unknown) { snapshot = next; for (const listener of listeners) listener() } }
+}
+/** The Web UI's word on one Session, that a turn of it ended outside the main view, as its snapshot holds it. */
+const unread = (sessionId: string) => new Map([[sessionId, { running: false, pendingInteraction: undefined, completionUnread: true }]])
+
+it('wears what the sidebar said of a worker and a running dot cannot: that its Session waits for the operator inside its turn', async () => {
+  server.tasks = snapshot([
+    task('stuck', { live: true, waiting: true }),
+    task('busy', { live: true }),
+    task('quiet', { live: false }),
+  ])
+  await mount()
+  const card = (id: string) => document.querySelector<HTMLElement>(`[data-node="worker:worker-${id}"]`)!
+  const tags = (id: string) => [...card(id).querySelectorAll('.dt-tag')].map(tag => tag.textContent)
+  // A worker whose Session waits for the operator says so while it runs; to its ticket it is only working.
+  expect(tags('stuck')).toEqual([zh['canvas.workerWaiting']])
+  expect(card('stuck').dataset.tone).toBe('warning')
+  expect(card('stuck').querySelector('.dt-canvas-meta')?.textContent).toBe(zh['dock.live'])
+  expect(document.querySelector('[data-node="task:stuck"] .dt-stage')?.textContent).toBe(zh['stage.working'])
+  // A worker with nothing to say is as it was: no tag and no tone, running or idle.
+  expect(tags('busy')).toEqual([])
+  expect(card('busy').dataset.tone).toBeUndefined()
+  expect(tags('quiet')).toEqual([])
+  expect(card('quiet').dataset.tone).toBeUndefined()
+})
+
+it('wears what the Web UI says of a worker, that its last turn ended unread, for exactly as long as the Web UI says it', async () => {
+  // The Web UI keeps that itself, per Session, and so does the sidebar: the canvas only reads it, from the same place.
+  const status = statusStore(unread('worker-done'))
+  server.tasks = snapshot([task('done', { live: false }), task('other', { live: false })])
+  await mount({ sessionStatus: status.store })
+  const card = (id: string) => document.querySelector<HTMLElement>(`[data-node="worker:worker-${id}"]`)!
+  // Said of the one Session the Web UI says it of, in its words, with the card's edge coloured to match.
+  expect([...card('done').querySelectorAll('.dt-tag')].map(tag => tag.textContent)).toEqual([zh['canvas.workerUnread']])
+  expect(card('done').dataset.tone).toBe('info')
+  expect(card('done').querySelector('.dt-canvas-meta')?.textContent).toBe(zh['dock.idle'])
+  expect(card('other').querySelectorAll('.dt-tag')).toHaveLength(0)
+  // The canvas took one subscription for all its cards, and keeps no "read" of its own: opening the Session is the Web UI's
+  // to read, and nothing is posted anywhere.
+  expect(status.store.subscribe).toHaveBeenCalledTimes(1)
+  await click(zh['dock.openWorker'])
+  expect(opened).toHaveBeenCalledWith('worker-done')
+  expect(server.requests.filter(request => request.method === 'POST')).toEqual([])
+  // The operator opened the Session, or its next turn began: to the canvas the Web UI merely stopped saying it.
+  await act(async () => { status.set(new Map()) })
+  expect(card('done').querySelectorAll('.dt-tag')).toHaveLength(0)
+  expect(card('done').dataset.tone).toBeUndefined()
+  // And says it again when the turn after that ends unread.
+  await act(async () => { status.set(unread('worker-done')) })
+  expect(card('done').querySelector('.dt-tag')?.textContent).toBe(zh['canvas.workerUnread'])
+  // Leaving the canvas releases the subscription.
+  unmount()
+  expect(status.listeners.size).toBe(0)
+})
+
+it('draws no unread worker, and goes on drawing, where the Host offers no Session status or one of a shape it does not know', async () => {
+  // No service: what a Host without `uiSession` is to the canvas. A context that cannot answer the lookup is the same.
+  expect(sessionStatusStore({ get: () => undefined })).toBeUndefined()
+  expect(sessionStatusStore({ get: () => { throw new Error('no such service') } })).toBeUndefined()
+  // A service without the store, or with half of one, is no store; one that is whole is handed on.
+  expect(sessionStatusStore({ get: () => ({}) })).toBeUndefined()
+  expect(sessionStatusStore({ get: () => ({ sessionStatus: { getSnapshot: () => new Map() } }) })).toBeUndefined()
+  expect(sessionStatusStore({ get: () => ({ sessionStatus: { subscribe: () => () => {} } }) })).toBeUndefined()
+  const whole = sessionStatusStore({ get: () => ({ sessionStatus: statusStore(new Map()).store }) })
+  expect(whole).toBeDefined()
+  expect(whole?.getSnapshot()).toEqual(new Map())
+  // A store that cannot be subscribed to, cannot release a subscriber, or cannot answer is refused before it is trusted:
+  // the first would leave a tag up for good. Each answers with the one snapshot, as a store must between changes.
+  const said = unread('worker-done')
+  const refusing = { subscribe: () => () => {}, getSnapshot: () => { throw new Error('gone') } }
+  const deaf = { subscribe: () => { throw new Error('no listeners') }, getSnapshot: () => said }
+  const held = { subscribe: () => 'never released', getSnapshot: () => said }
+  for (const broken of [refusing, deaf, held]) expect(sessionStatusStore({ get: () => ({ sessionStatus: broken }) })).toBeUndefined()
+  // Shapes the canvas does not know read as "nothing says unread": a snapshot that is not the Web UI's map, no entry for the
+  // Session, an entry that is no status, and a flag that is anything but true.
+  for (const snapshot of [null, undefined, {}, [], 'worker-done', new Map([['worker-done', null]]),
+    new Map([['worker-done', { completionUnread: 'yes' }]]), new Map([['worker-done', { completionUnread: 1 }]])]) {
+    expect(completionUnread(snapshot, 'worker-done')).toBe(false)
+  }
+  expect(completionUnread(unread('worker-done'), 'worker-other')).toBe(false)
+  expect(completionUnread(unread('worker-done'), 'worker-done')).toBe(true)
+  // Each of those as the canvas's whole Host: no tag, no error, every card drawn, and the tag it does know still worn.
+  server.tasks = snapshot([task('done', { live: false }), task('stuck', { live: true, waiting: true })])
+  const drawn = () => {
+    expect(nodes('worker:')).toHaveLength(2)
+    expect(nodes('task:')).toHaveLength(2)
+    expect(document.querySelector('.dt-canvas-bar [role="alert"]')).toBeNull()
+    expect(document.querySelector('[data-node="worker:worker-done"] .dt-tag')).toBeNull()
+    expect(document.querySelector('[data-node="worker:worker-stuck"] .dt-tag')?.textContent).toBe(zh['canvas.workerWaiting'])
+  }
+  await mount()
+  drawn()
+  for (const shape of [null, {}, new Map([['worker-done', { completionUnread: 'yes' }]])]) {
+    await mount({ sessionStatus: statusStore(shape).store })
+    drawn()
+  }
+  // Handed to the canvas without the lookup, a store that cannot answer or cannot be subscribed to is no store either.
+  await mount({ sessionStatus: refusing })
+  drawn()
+  await mount({ sessionStatus: deaf })
+  drawn()
+})
+
+it('counts the executor Sessions the sidebar hides beside what needs the operator, and takes the operator to the first of them', async () => {
+  // jsdom lays nothing out: only the first worker's card is given a place, 360 × 200 at (900, 400) of the page.
+  const boxes = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const first = this instanceof HTMLElement && this.dataset.node === 'worker:worker-a'
+    return { x: first ? 900 : 0, y: first ? 400 : 0, left: first ? 900 : 0, top: first ? 400 : 0, right: first ? 1260 : 0,
+      bottom: first ? 600 : 0, width: first ? 360 : 0, height: first ? 200 : 0, toJSON: () => ({}) } as DOMRect
+  })
+  try {
+    // Two tickets have a worker and the third still waits for one: the count is of the workers.
+    const queued = { sessionId: '', startedAt: undefined, action: 'queued' as const }
+    server.tasks = snapshot([task('a'), task('b'), task('c', queued)])
+    await mount()
+    const bar = document.querySelector<HTMLElement>('.dt-canvas-bar')!
+    const hint = all('button').find(button => button.textContent?.includes('已隐藏 2 个执行器会话')) as HTMLButtonElement
+    expect(bar.contains(hint)).toBe(true)
+    expect(bar.querySelector('.dt-canvas-bar-sum')?.textContent).toBe('需要你处理 0')
+    expect(hint.title).toBe(zh['canvas.hiddenWorkersHint'])
+    const plane = document.querySelector<HTMLElement>('.dt-canvas-world')!
+    expect(plane.style.transform).toBe('translate(24px, 24px) scale(1)')
+    await click(hint)
+    // The plane moves so that the middle of the first worker's card is in the middle of the viewport, at the scale it had.
+    expect(plane.style.transform).toBe('translate(-1056px, -476px) scale(1)')
+    // With no worker yet, the bar says nothing of hidden Sessions.
+    server.tasks = snapshot([task('c', queued)])
+    await mount()
+    expect(all('button').some(button => button.textContent?.includes('已隐藏'))).toBe(false)
+  } finally { boxes.mockRestore() }
 })
 
 it('puts a worker\'s own helpers under that worker, not in the main Session\'s group', async () => {

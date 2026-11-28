@@ -1,4 +1,4 @@
-/** Pure mappers from domain states (Tickets, Threads, Sources, Decisions) to UI status indicators. */
+/** Pure mappers from domain states (Tickets, Threads, Sources, Decisions, Workers) to UI status indicators. */
 import type { DecisionRow, SourceStatusRow, ThreadRow, TicketStage, TicketSummary } from './api.ts'
 import { zh, type DshSuperagentKey } from './locales.ts'
 import { valueLabel, type T } from './text.ts'
@@ -26,6 +26,26 @@ export function ticketMark(t: T, ticket: TicketMarkState): Mark {
       : { label: t('stage.working'), tone: 'info', dot: 'ongoing', icon: 'running' }
     default: return { label: t('stage.idle'), tone: 'neutral', dot: 'idle', icon: 'clock' }
   }
+}
+/** A tag a worker card wears: the words, as their key, and the tone `Tag` draws them in. */
+export interface WorkerTag { key: DshSuperagentKey; tone: TagTone }
+/**
+ * What `workerTags` reads of a worker: whether its Session waits for the operator inside its turn (the task's own `waiting`),
+ * and whether the Web UI says its last turn ended unread (`completionUnread` of the Host's Session status).
+ */
+export type WorkerTagState = { waiting?: boolean; unread: boolean }
+/**
+ * What a worker wears beyond its dot, strongest first: that its Session waits for the operator inside its turn — an approval
+ * nobody decided or a question still open — which is theirs to answer whether or not the worker runs; and that its last turn
+ * ended and nobody has read it, which the Web UI says of a Session that stopped outside the main view until it runs again or
+ * is opened, so a running worker never wears it. Each is what the sidebar said of the worker's row and a dot cannot, so a
+ * worker with nothing to say wears nothing, as it always did.
+ */
+export function workerTags(worker: WorkerTagState): WorkerTag[] {
+  const tags: WorkerTag[] = []
+  if (worker.waiting) tags.push({ key: 'canvas.workerWaiting', tone: 'warning' })
+  if (worker.unread) tags.push({ key: 'canvas.workerUnread', tone: 'info' })
+  return tags
 }
 export const reportDot = (report: string | undefined): DotState => report === 'failed' ? 'error'
   : report === 'blocked' || report === 'waiting' ? 'warning' : report === 'ready' ? 'done' : 'ongoing'
