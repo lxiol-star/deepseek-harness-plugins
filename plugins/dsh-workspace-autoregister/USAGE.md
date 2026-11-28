@@ -94,12 +94,15 @@ mkdir -p "$W"/{docs,scripts,plans,reports}
 2. 路径来源只有工具**调用参数**：参数中的绝对路径字符串，以及 bash 命令等长字符串里的绝对路径片段；
    不读工具输出、不读会话正文、不做磁盘全量扫描。
 3. 对每个候选路径，检查**候选目录本身及其向上 `scanAncestors` 层（默认 3）父目录**。
-4. 目录签名（默认，可配置）必须同时满足：
+4. **dsh-superagent 管理的目录一律跳过**（默认开，`skipSuperagentDirectories: false` 可关）：路径含
+   `/.dsh-superagent/work/` 段，或位于 `<DSH home>/state/superagent/` 之下（`<DSH home>` 依次取 `dshHome` 配置、
+   `$DSH_HOME`、`~/.dsh`）。只跳过目录本身，它所在的工作区照常收录。
+5. 目录签名（默认，可配置）必须同时满足：
    - 至少存在一个 `AGENTS.md` 或 `AGENTS.local.md`；
    - 存在 `README.md`；
    - 存在 `plans/` 和 `reports/` 两个子目录。
-5. 已注册的目录直接跳过（幂等）；单次调用最多收集 32 个候选路径、检查 32 个目录。
-6. 收录成功后默认创建首个空白会话（`sessionController.create({ workspaceId })`），
+6. 已注册的目录直接跳过（幂等）；单次调用最多收集 32 个候选路径、检查 32 个目录。
+7. 收录成功后默认创建首个空白会话（`sessionController.create({ workspaceId })`），
    与 GUI「新增工作区」后的行为一致；工作区标题取目录名。
 
 ## 配置
@@ -114,6 +117,8 @@ mkdir -p "$W"/{docs,scripts,plans,reports}
 | `requiredDirectories` | string[] | `['plans', 'reports']` | 必须全部存在。 |
 | `createSession` | boolean | `true` | 收录后是否创建首个空白会话。 |
 | `skipSessionDirectory` | boolean | `true` | 跳过与当前会话工作目录相同的候选目录（避免把正在用的项目再注册一次）。 |
+| `skipSuperagentDirectories` | boolean | `true` | 跳过 dsh-superagent 管理的目录：路径含 `/.dsh-superagent/work/` 段，或位于 `<DSH home>/state/superagent/` 之下。即使具备工作区签名也不收录、不建会话。 |
+| `dshHome` | string | 不写 | 显式指定 DSH home，用来定位上一项的 `state/superagent/`。不写时依次取 `$DSH_HOME`、`~/.dsh`；支持开头的 `~`。 |
 | `registerProjectRoot` | boolean | `true` | 嵌套 worktree 收录时自动把项目主检出注册为父工作区（原生工作区树归组用）。 |
 | `scanAncestors` | integer（0–8） | `3` | 候选路径向上检查的父目录层数。 |
 
@@ -162,14 +167,20 @@ EOF
 | 同上 | 目录路径没有出现在工具调用参数里（比如由脚本内部生成） | 在命令里显式写出绝对路径，或之后 `ls "$W"` 一次 |
 | 同上 | 那次工具调用失败了 | 修正后重跑 |
 | 同上 | 目录恰好是当前会话的工作目录 | `skipSessionDirectory: true` 会跳过；用别的目录或把该项设为 `false` |
+| 同上 | 目录属于 dsh-superagent（路径含 `/.dsh-superagent/work/`，或在 `~/.dsh/state/superagent/` 下） | 这是预期行为，工单目录不该进工作区列表；确有需要时设 `skipSuperagentDirectories: false` |
 | 同上 | Windows 盘符路径 | 本插件仅识别 POSIX 绝对路径，Windows 不可用 |
 | 工作区出现了但没有会话 | `createSession: false`、宿主没有 `sessionController`、或建会话失败 | 在 DSH 里手动为该工作区新建会话；看日志里的 `warn` |
 | 触发多次会不会重复 | 不会，注册幂等且串行 | 无需处理 |
+| 侧栏出现 `eval-platform-*` 这类不是我建的工作区，还挂着一条「工作区交接提示词…」会话 | 0.1.2 及以前把 dsh-superagent 的工单目录（`~/.dsh/state/superagent/` 下）当成工作区收录了 | 升级到 0.1.3 后不再新增；已登记的按下文「清理与卸载」手动移除 |
 | 标题太长/不好看 | 标题固定取目录名 | 用 `repo-topic-日期` 这类命名；或收录后在侧栏重命名 |
 
 ## 清理与卸载
 
 - **删除测试/多余工作区**：侧栏工作区行的「⋯」→ 删除（只删注册，不删目录和会话）。
+- **清理被误收录的 dsh-superagent 工单目录**（如 `eval-platform-*`）：点该工作区行上的「⋯」按钮 →「删除工作区」→ 确认。
+  这一步只移除登记，目录和会话记录都保留，它的会话会改显示在「未分组」下；再到「未分组」里把那条以
+  「工作区交接提示词，来自 HANDOFF.md」开头的会话归档（会话行「⋯」→ 归档会话），列表就干净了。
+  0.1.3 起这类目录不再被收录，插件也不会自动删除或注销已经登记的这些工作区。
 - **清理空白会话**：会话行的「⋯」→ 归档（DSH 不提供删除会话日志的入口）。
 - **卸载插件**：插件页卸载，或
   ```sh
@@ -183,7 +194,8 @@ EOF
 - 只识别 POSIX 绝对路径；Windows 未验证、实际不会触发。
 - 只从工具调用参数里找路径，不轮询磁盘、不读工具输出。
 - 只在成功工具调用之后触发；一次调用时签名不完整则本次不收录。
-- 会收录任何满足签名的目录（不限于当前项目内），也允许把候选路径的祖先目录收录。
+- 会收录任何满足签名的目录（不限于当前项目内），也允许把候选路径的祖先目录收录；dsh-superagent 管理的目录除外。
+- dsh-superagent 的 `stateDir` 配置到非默认位置时，那里的工单目录只能靠 `.dsh-superagent/work/` 标记识别。
 - 不会自动选中/打开新工作区或新会话。
 
 ## 验证记录

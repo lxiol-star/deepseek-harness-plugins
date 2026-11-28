@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.3
+
+- **不再收录 dsh-superagent 管理的目录**：路径含 `/.dsh-superagent/work/` 段的工单 worktree，以及位于 `<DSH home>/state/superagent/` 之下的工单目录，即使具备工作区签名（`AGENTS.md` / `AGENTS.local.md` + `README.md` + `plans/` + `reports/`）也不再注册为工作区、不再创建交接会话。此前这些目录会被当成用户工作区登记，并各挂一条「工作区交接提示词」会话。
+- DSH home 按「显式配置 `dshHome` → `$DSH_HOME` → `~/.dsh`」解析，与 `docs/plugin-development-handoff.md` §2.3 的约定一致。排除只针对目录本身，不牵连 `.dsh-superagent/` 所在的用户工作区；被排除的目录不占用单次调用的目录名额；符号链接书写的路径按真实路径判断。
+- 新增配置 `skipSuperagentDirectories`（默认 `true`，设为 `false` 恢复旧行为）与 `dshHome`（默认不写，自动解析）。已经误收录的残留不会被自动删除或注销，手动移除步骤见 README 与 USAGE。
+- 测试补齐排除规则：两类目录不登记、普通工作区与 `.dsh-superagent/` 所在的工作区照常登记、开关关闭后恢复收录、DSH home 三级解析、符号链接、目录名额，共 53 项。
+
 ## 0.1.2
 
 - **项目根自动注册**：当被收录的工作区是项目仓库内的嵌套 worktree（如 `<repo>/.worktrees/<branch>`）时，同时把主检出根目录注册为父工作区，让原生侧栏「按工作区树」自动把分支嵌到项目节点下；父节点不创建会话。同级 worktree（`../repo-branch`）不触发，避免制造无意义的父行。
