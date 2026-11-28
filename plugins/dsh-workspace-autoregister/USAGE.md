@@ -195,7 +195,7 @@ EOF
 - 只从工具调用参数里找路径，不轮询磁盘、不读工具输出。
 - 只在成功工具调用之后触发；一次调用时签名不完整则本次不收录。
 - 会收录任何满足签名的目录（不限于当前项目内），也允许把候选路径的祖先目录收录；dsh-superagent 管理的目录除外。
-- dsh-superagent 的 `stateDir` 配置到非默认位置时，那里的工单目录只能靠 `.dsh-superagent/work/` 标记识别。
+- dsh-superagent 的 `stateDir`、或执行设置里的工单目录（`executor.directory`）配置到非默认位置时，放在那里的工单目录**不会被排除**（既不在 `state/superagent/` 之下，路径里也没有 `.dsh-superagent/work/` 段），仍会被登记并挂交接会话；只有绑定到某个工作区的工单（`<工作区>/.dsh-superagent/work/<工单>`）不受影响。
 - 不会自动选中/打开新工作区或新会话。
 
 ## 验证记录

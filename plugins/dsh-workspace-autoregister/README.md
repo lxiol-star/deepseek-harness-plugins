@@ -133,7 +133,7 @@ Loader 按 id 覆写时会整体替换该行的 `config`，再交由插件校验
 - **首个空会话是尽力而为**：只有宿主组装了 `sessionController` 服务时才会创建；创建失败只记录 `warn` 日志，工作区仍然保留，本次运行不会为同一目录重试。若需要该会话，可稍后在 DSH 中为这个工作区手动新建。
 - **不导航 GUI**：插件只写入 Workspace registry，侧栏列表通过宿主现有 feed 更新；它不会自动选中、打开或滚动到新工作区/新会话，也不会在前台弹出提示。
 - **Host-only，没有设置页**：所有开关都通过 `cordis.patch.yml` 配置，插件不提供客户端界面。
-- **dsh-superagent 的状态目录按默认位置匹配**：`state/superagent/` 这一层认的是 `<DSH home>/state/superagent/`。如果 dsh-superagent 的 `stateDir` 被配置到了别处，那里的工单目录只能靠 `.dsh-superagent/work/` 标记识别。
+- **dsh-superagent 的状态目录按默认位置匹配**：`state/superagent/` 这一层认的是 `<DSH home>/state/superagent/`。dsh-superagent 的 `stateDir`、或执行设置里的工单目录（`executor.directory`）配置到非默认位置时，放在那里的工单目录（`<该目录>/work/<工单>` 或 `<工单目录>/<工单>`）既不在 `state/superagent/` 之下，路径里也没有 `.dsh-superagent/work/` 段，**不会被排除**，仍会被登记并挂交接会话；只有绑定到某个工作区的工单（`<工作区>/.dsh-superagent/work/<工单>`）不受影响。
 - **仅支持 POSIX 绝对路径**：路径候选只从以 `/` 开头的字符串和文本中的 `/a/b` 片段提取；Windows 的盘符反斜杠路径（`C:\...`）不会被识别，`C:/Users/...` 这类写法可能被截成 `/Users/...` 而得到不可靠结果。插件未在 Windows 上验证。
 - **窗口级视觉验证未做**：Host 侧已做真实会话的端到端验证（见下节），但没有在窗口里读取 DOM 核对侧栏渲染结果。
 
