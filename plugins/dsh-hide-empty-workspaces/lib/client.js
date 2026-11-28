@@ -18,11 +18,13 @@
  * 2. Hide-empty rule (the original behaviour, now the `active` view's session
  *    visibility rule). A Session counts when the native browser would render a
  *    row for it: not in the Workspace Controller's archive set, not blank
- *    (unless opted in), and not a subagent child (child rows live in the parent
- *    header's catalog). Emptiness comes from the snapshots (`items[].sessionIds`
- *    plus the Session list), never from rendered rows: a collapsed group
- *    renders no session rows, so counting the DOM would hide working
- *    directories.
+ *    (unless opted in), not a subagent child (child rows live in the parent
+ *    header's catalog), and not a dsh-superagent worker Session (a
+ *    `worker-<ticketId>` Session is top-level, but its entry point is the
+ *    superagent board, not the sidebar). Emptiness comes from the snapshots
+ *    (`items[].sessionIds` plus the Session list), never from rendered rows: a
+ *    collapsed group renders no session rows, so counting the DOM would hide
+ *    working directories.
  *
  * The same bundle contributes a Settings -> Plugins tab that reports status,
  * compares the loaded and installed versions, exposes the toggles and the
@@ -53,6 +55,15 @@ window.__ModuleLoader__.load({
     const SESSION_PREFIX = 'session:'
     /** Row-key prefix emitted by ui-workspace for a folded group's "show more" row. */
     const OVERFLOW_PREFIX = 'overflow:'
+    /**
+     * Session id prefix of a dsh-superagent ticket executor Session
+     * (`worker-<ticketId>`). Such a Session is a top-level Session — its origin
+     * is not `subagent`, so the catalog rule never catches it — but its entry
+     * point is the superagent board, not the sidebar. The active view filters
+     * its row like a subagent child's, as a view filter only: archiving it would
+     * break `sessions.list.byId` deep links (the board's openSession reads them).
+     */
+    const WORKER_SESSION_PREFIX = 'worker-'
     /** Setting `0` shows the native, unfiltered browser without uninstalling. */
     const STORAGE_KEY = 'dsh.hideEmptyWorkspaces'
     /** Setting `1` also counts blank sessions (created, never chatted) as visible. */
@@ -684,12 +695,15 @@ window.__ModuleLoader__.load({
        * @param archived - archive set from the Workspace snapshot.
        * @param summaries - Session summaries by id.
        * @param includeBlank - whether blank sessions count as visible.
-       * @returns `subagent`, `archived`, `blank`, `visible` or `unknown`.
+       * @returns `subagent`, `worker`, `archived`, `blank`, `visible` or `unknown`.
        */
       function stateOf(id, archived, summaries, includeBlank, graceMs, now) {
         const key = String(id)
         const summary = summaries[key]
         if (summary !== undefined && summary !== null && summary.origin === 'subagent') return 'subagent'
+        // A dsh-superagent worker Session has no home in the sidebar (its entry point is the board). The id alone
+        // says so, ahead of the summary and the blank grace period, so its row never flashes in while lists load.
+        if (key.startsWith(WORKER_SESSION_PREFIX)) return 'worker'
         // The archive set is authoritative even before its summary arrives.
         if (archived.has(key)) return 'archived'
         if (summary === undefined || summary === null) return 'unknown'
@@ -705,7 +719,8 @@ window.__ModuleLoader__.load({
       /**
        * Whether a Session row belongs to the active view.
        * @param state - classification from {@link stateOf}.
-       * @returns true when the row stays visible.
+       * @returns true when the row stays visible: only `visible` and `unknown`
+       *   qualify; `subagent`, `worker`, `archived` and `blank` fall out.
        */
       function stateVisible(state) {
         return state === 'visible' || state === 'unknown'

@@ -645,6 +645,75 @@ const wait = () => new Promise((resolve) => setTimeout(resolve, 5))
   world.window.close()
 }
 
+// A dsh-superagent worker Session (`worker-<ticketId>`) is a top-level Session whose entry point is the board, not
+// the sidebar: the active view filters its row like a subagent child's, and never archives it (structure mirrors 7).
+{
+  const world = boot({
+    items: [
+      { workspaceId: 'ws-a', sessionIds: ['worker-t1'] },
+      { workspaceId: 'ws-b', sessionIds: ['real-1', 'worker-t1'] },
+      { workspaceId: 'ws-c', sessionIds: ['worker-t1', 'archived-1'] },
+    ],
+    archivedSessionIds: ['archived-1'],
+    sessionsById: {
+      'worker-t1': { id: 'worker-t1', blank: false },
+      'real-1': { id: 'real-1', blank: false },
+      'archived-1': { id: 'archived-1', blank: false },
+    },
+    sections: [
+      { ws: 'ws-a', sessions: ['worker-t1'] },
+      { ws: 'ws-b', sessions: ['real-1', 'worker-t1'] },
+      { ws: 'ws-c', sessions: ['worker-t1', 'archived-1'] },
+    ],
+  })
+  const workerRows = () => [...world.window.document.querySelectorAll('[data-row-key="session:worker-t1"]')]
+  const marked = (row) => row.hasAttribute('data-dsh-hide-empty')
+  world.exported.apply(world.ctx)
+  await wait()
+  check('worker-only Workspace is hidden', world.hidden('ws-a'))
+  check('Workspace with a real Session beside a worker stays visible', !world.hidden('ws-b'))
+  check('real Session row stays visible', !world.sessionHidden('real-1'))
+  check('every worker row carries the hide mark', workerRows().length === 3 && workerRows().every(marked))
+  check('worker Session does not rescue an archived-only Workspace', world.hidden('ws-c'))
+  check('archived Session keeps its own hide mark', world.sessionHidden('archived-1'))
+
+  // The workspaces view is the full-list fallback: it keeps every Session row, worker rows included.
+  world.clickMode('workspaces')
+  await wait()
+  check('workspaces view keeps every Workspace row',
+    !world.hidden('ws-a') && !world.hidden('ws-b') && !world.hidden('ws-c'))
+  check('workspaces view keeps worker rows visible', workerRows().length === 3 && workerRows().every(row => !marked(row)))
+
+  // Back in the active view the filter applies again.
+  world.clickMode('active')
+  await wait()
+  check('active view filters worker rows again', world.hidden('ws-a') && workerRows().every(marked))
+  world.dispose()
+  world.window.close()
+}
+
+// The worker rule reads the id alone: it needs no Session summary and outranks the blank-session grace period.
+{
+  const world = boot({
+    items: [
+      { workspaceId: 'ws-a', sessionIds: ['worker-fresh'] },
+      { workspaceId: 'ws-b', sessionIds: ['worker-pending'] },
+      { workspaceId: 'ws-c', sessionIds: ['blank-fresh'] },
+    ],
+    sessionsById: {
+      'worker-fresh': { id: 'worker-fresh', blank: true, updatedAt: Date.now() },
+      'blank-fresh': { id: 'blank-fresh', blank: true, updatedAt: Date.now() },
+    },
+  })
+  world.exported.apply(world.ctx)
+  await wait()
+  check('a fresh blank worker Session is filtered, grace period notwithstanding', world.hidden('ws-a'))
+  check('a worker Session without a summary is filtered', world.hidden('ws-b'))
+  check('a fresh blank Session outside the worker rule keeps its grace period', !world.hidden('ws-c'))
+  world.dispose()
+  world.window.close()
+}
+
 if (failures > 0) {
   console.error(`\n${failures} check(s) failed`)
   process.exitCode = 1
