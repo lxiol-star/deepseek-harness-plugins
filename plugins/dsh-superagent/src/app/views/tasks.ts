@@ -52,6 +52,15 @@ export interface TaskView {
   todos?: Todos
   /** The tool its worker runs at this moment, which changes faster than any report. */
   tool?: { name: string; since: string }
+  /**
+   * The worker's Session waits for the operator inside its turn — an approval nobody decided or a question still open —
+   * which the ticket's stage cannot say: to the ticket the worker is working. Read from the Host's own record of the
+   * Session, so a worker waiting on a person is never only a running dot.
+   *
+   * What the sidebar also says of a worker's row, that a turn ended and nobody read it, is not here: the Host keeps that in
+   * its Web UI, and the canvas reads it where the sidebar does (see `sessionStatusStore` in `client/provider.tsx`).
+   */
+  waiting?: boolean
 }
 export interface TasksView {
   /** The main Session's id: the dock belongs to the conversation of that Session and no other. */
@@ -91,6 +100,8 @@ export interface TasksHost {
   todos(sessionId: string): Todos | undefined
   /** The tool the Session runs now, with the moment it started, or undefined when it runs none. */
   tool(sessionId: string): { name: string; since: string } | undefined
+  /** Whether the Session waits for a person inside its turn: an approval nobody decided, or a question still open. */
+  waiting(sessionId: string): boolean
   /**
    * Every child Session this plugin knows of — started by the main Session or by an executor — so the canvas can show which card
    * grew them. A ticket's executor is not one of them: a ticket runs its own top-level Session.
@@ -119,11 +130,13 @@ export function tasksView(host: TasksHost): TasksView {
       // Every started Assignment of a Ticket runs in its one shared worker Session.
       const todos = summary.sessionId ? host.todos(summary.sessionId) : undefined
       const tool = summary.sessionId ? host.tool(summary.sessionId) : undefined
+      // It says something of the worker's Session, so a ticket that has no worker yet has none of it.
+      const waiting = summary.sessionId ? host.waiting(summary.sessionId) : false
       return { id: summary.id, title: summary.title, stage: summary.stage,
         ...'action' in summary ? { action: summary.action } : {}, ...'note' in summary ? { note: summary.note } : {},
         summary: summary.summary, sessionId: summary.sessionId, createdAt: summary.createdAt,
         ...startedAt ? { startedAt } : {}, updatedAt: summary.updatedAt, live: host.live(ticket),
-        ...todos ? { todos } : {}, ...tool ? { tool } : {} }
+        ...todos ? { todos } : {}, ...tool ? { tool } : {}, ...waiting ? { waiting } : {} }
     })
     .sort((one, other) => taskRank(one) - taskRank(other) || other.updatedAt.localeCompare(one.updatedAt))
   const count = (rank: number) => tasks.filter(task => taskRank(task) === rank).length

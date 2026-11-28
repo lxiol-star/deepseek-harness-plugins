@@ -1,10 +1,102 @@
-/** Shared panel React contexts, state polling, restart detection, and action runner hook. */
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+/**
+ * Shared panel React contexts, state polling, restart detection, action runner hook, and the Web UI's Session status that the
+ * canvas reads a worker's unread turn from.
+ */
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { caller, usePoll, type ApiMessages, type Call, type SetupView, type StateView } from './api.ts'
 import type { Route } from './route.ts'
 import STYLES from './client.css?raw'
 import { errorText, setupText, valueLabel, type T } from './text.ts'
+
+/**
+ * Where the canvas reads that a worker's turn ended and nobody has looked at it since: the Web UI's own Session status, the
+ * one snapshot the sidebar reads (`UiSession.sessionStatus`: per Session, whether it runs, what waits for the operator, and
+ * whether a turn ended outside the main view and still needs acknowledgement). One source for both surfaces is one notion of
+ * "read" — opening the Session is it — so the canvas keeps no state of its own, and what the sidebar stopped saying when its
+ * worker rows were hidden is said here, by the same rule.
+ *
+ * The package that types that service is not one this plugin depends on, so the handle is looked up by service name and every
+ * field is narrowed here at run time. Whatever is missing, or shaped otherwise than the Host shapes it today, reads as
+ * "nothing says unread": never an error, and never a canvas that stops drawing.
+ */
+/** The name the Host registers its Session UI service under, the one the sidebar reads its Session status from. */
+export const UI_SESSION = 'uiSession'
+
+/** What a store of Session status must be able to do, which is what `useSyncExternalStore` needs of a store. */
+export interface SessionStatusStore {
+  /** Is told whenever the snapshot changes, and returns what releases the telling. */
+  subscribe(listener: () => void): unknown
+  /** The snapshot as it is now: the same value until it changes. */
+  getSnapshot(): unknown
+}
+
+/** The field `name` of `value`, when `value` is an object that has it; undefined for anything else. */
+function field(value: unknown, name: string): unknown {
+  return typeof value === 'object' && value !== null && name in value ? (value as Record<string, unknown>)[name] : undefined
+}
+
+/**
+ * The Host's Session status store, or undefined where the Host offers none: the `sessionStatus` of the service named
+ * `uiSession` in the Client context, when that is an object with both functions a store has, and both of them work. It is
+ * tried before it is trusted — one subscription taken and released, one snapshot asked for — because a store that cannot be
+ * subscribed to would leave a tag up for good, and one that cannot answer is no store. A context that cannot answer the
+ * lookup is a Host without the service.
+ */
+export function sessionStatusStore(ctx: { get(name: string): unknown }): SessionStatusStore | undefined {
+  let service: unknown
+  try { service = ctx.get(UI_SESSION) } catch { return undefined }
+  const status = field(service, 'sessionStatus')
+  const subscribe = field(status, 'subscribe'), getSnapshot = field(status, 'getSnapshot')
+  if (typeof subscribe !== 'function' || typeof getSnapshot !== 'function') return undefined
+  try {
+    const release = subscribe(() => {})
+    if (typeof release !== 'function') return undefined
+    getSnapshot()
+    release()
+  } catch { return undefined }
+  return {
+    subscribe: (listener: () => void): unknown => subscribe(listener),
+    getSnapshot: (): unknown => getSnapshot(),
+  }
+}
+
+/** The store's snapshot as it is now; undefined where there is no store, where it has nothing to give, or where it cannot give it. */
+function snapshotOf(store: SessionStatusStore | undefined): unknown {
+  if (!store) return undefined
+  try { return store.getSnapshot() ?? undefined } catch { return undefined }
+}
+
+/**
+ * Whether the Host says Session `sessionId` ended a turn that nobody has looked at since: its `completionUnread`, which it sets
+ * when a Session stops outside the main view and clears when the Session runs again or the operator opens it. False when the
+ * snapshot is not the map the Host keeps, has no entry for the Session, or says anything but true.
+ */
+export function completionUnread(snapshot: unknown, sessionId: string): boolean {
+  return snapshot instanceof Map && field(snapshot.get(sessionId), 'completionUnread') === true
+}
+
+/**
+ * The Host's Session status, subscribed to once while the component is mounted and released when it unmounts; undefined where
+ * the Host offers none. Should the subscription fail after all, the canvas stops reading that store rather than keep a word
+ * that would never be taken back, and the component that asked goes on drawing.
+ */
+export function useSessionStatus(store: SessionStatusStore | undefined): unknown {
+  const current = useRef(store)
+  current.current = store
+  /** Set when the store could not be subscribed to, which makes every later read say nothing. */
+  const failed = useRef(false)
+  const subscribe = useCallback((listener: () => void) => {
+    const source = current.current
+    if (!source) return () => {}
+    let release: unknown
+    try { release = source.subscribe(listener) } catch { release = undefined }
+    if (typeof release !== 'function') { failed.current = true; listener(); return () => {} }
+    return () => { release() }
+  }, [])
+  const getSnapshot = useCallback(() => failed.current ? undefined : snapshotOf(current.current), [])
+  return useSyncExternalStore(subscribe, getSnapshot)
+}
 
 export interface PanelContext {
   t: T
@@ -15,6 +107,8 @@ export interface PanelContext {
   openSession: (sessionId: string) => Promise<void>
   notify: (text: string) => void
   restart: () => void
+  /** The Web UI's own Session status (see `sessionStatusStore`): what the canvas reads a worker's unread turn from. */
+  sessionStatus?: SessionStatusStore
 }
 export interface PanelData {
   state: StateView | undefined
@@ -72,9 +166,12 @@ function Toast({ text, onDone, holdMs = 3000 }: { text: string; onDone: () => vo
 }
 const stay = () => {}
 const noSession = async () => {}
-export function PanelProvider({ t, interval = 5000, openSession = noSession, navigate = stay, back = stay, backLabel = '', children }: {
+export function PanelProvider({ t, interval = 5000, openSession = noSession, navigate = stay, back = stay, backLabel = '', sessionStatus,
+  children }: {
   t: T; interval?: number; openSession?: (sessionId: string) => Promise<void>; navigate?: PanelContext['navigate']; back?: () => void
   backLabel?: string
+  /** The Host's Session status store (see `sessionStatusStore`); a panel without one draws no unread worker. */
+  sessionStatus?: SessionStatusStore
   children: ReactNode
 }) {
   // Read the current translator via ref so locale changes do not recreate `call` and restart polling.
@@ -97,8 +194,8 @@ export function PanelProvider({ t, interval = 5000, openSession = noSession, nav
     const timer = setTimeout(() => setRestarting(undefined), 30_000)
     return () => clearTimeout(timer)
   }, [restarting])
-  const context = useMemo(() => ({ t, call, navigate, back, backLabel, openSession, notify, restart }), [t, call, navigate, back, backLabel,
-    openSession, notify, restart])
+  const context = useMemo(() => ({ t, call, navigate, back, backLabel, openSession, notify, restart, sessionStatus }), [t, call,
+    navigate, back, backLabel, openSession, notify, restart, sessionStatus])
   const data = useMemo(() => ({ state, error, reload, setup: state?.setup, running: state?.load.running ?? 0, restarts }), [state, error,
     reload, restarts])
   return <Panel.Provider value={context}><PanelState.Provider value={data}>

@@ -1,16 +1,18 @@
 /**
  * The task canvas: a page of its own where the main Session, its tickets and their workers lie as cards on a plane the operator
- * pans, zooms and rearranges, joined by lines that say which Session dispatched a ticket and which worker runs it. The Composer
- * card sends the operator's question to the main Session about the one ticket they tick. It reads `GET tasks` and writes only
- * through `POST tasks/:id/ask`, so the canvas holds no state of its own beyond where the operator put the cards.
+ * pans, zooms and rearranges, joined by lines that say which Session dispatched a ticket and which worker runs it. A worker
+ * card wears what the sidebar said of the worker's row and a running dot cannot (see `workerTags`): a turn that ended and
+ * nobody has read, which is the Web UI's own word on the Session, or a Session waiting for the operator inside its turn. The
+ * Composer card sends the operator's question to the main Session about the one ticket they tick. It reads `GET tasks` and
+ * writes only through `POST tasks/:id/ask`, so the canvas holds no state of its own beyond where the operator put the cards.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { usePoll, type TaskView, type TasksView } from './api.ts'
 import { Button, Icon, StateDot, Tag } from './controls.tsx'
 import { dockDot, started, taskProgress } from './dock.tsx'
 import { zh, type DshSuperagentKey } from './locales.ts'
-import { ticketMark, toolText } from './marks.ts'
-import { useAction, usePanel } from './provider.tsx'
+import { ticketMark, toolText, workerTags } from './marks.ts'
+import { completionUnread, useAction, usePanel, useSessionStatus } from './provider.tsx'
 import { fullTime, when, type T } from './text.ts'
 import { StageMark } from './widgets.tsx'
 
@@ -68,6 +70,10 @@ export function fitView(rects: readonly Rect[], width: number, height: number, p
 export function zoomAbout(view: View, factor: number, px: number, py: number): View {
   const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, view.scale * factor)), ratio = scale / view.scale
   return { scale, x: px - (px - view.x) * ratio, y: py - (py - view.y) * ratio }
+}
+/** The view that puts the plane point (`px`, `py`) in the middle of a viewport of `width` × `height`, at the scale it has. */
+export function centerOn(view: View, px: number, py: number, width: number, height: number): View {
+  return { scale: view.scale, x: width / 2 - px * view.scale, y: height / 2 - py * view.scale }
 }
 /** The vertical edge a line leaves a card by, or arrives at it by. */
 export type Side = 'left' | 'right'
@@ -154,7 +160,9 @@ const same = (one: Record<string, Rect>, other: Record<string, Rect>): boolean =
 
 /** The page: the plane with its lanes, cards and lines, the legend, the zoom controls, the minimap and the bottom bar. */
 export function CanvasPage({ intervalMs = POLL_MS }: { intervalMs?: number }) {
-  const { t, call, notify, openSession } = usePanel()
+  const { t, call, notify, openSession, sessionStatus } = usePanel()
+  // The Web UI's own Session status, which the sidebar reads too: it says of a worker's Session that its turn ended unread.
+  const status = useSessionStatus(sessionStatus)
   const { data, error, reload } = usePoll<TasksView>(() => call('GET tasks'), [call], intervalMs)
   const [selected, setSelected] = useState<string>()
   const [question, setQuestion] = useState('')
@@ -246,8 +254,18 @@ export function CanvasPage({ intervalMs = POLL_MS }: { intervalMs?: number }) {
 
   const fit = () => { autoFit.current = true; movedByHand.current = false; fitted.current = Object.keys(rects).length
     setView(fitView(frame(rects), size.w, size.h, 48, size.top)) }
+  /** Brings the card `id` to the middle of the viewport, at the scale the plane has: where the minimap takes the operator. */
+  const focusOn = (id: string) => {
+    const rect = rects[id]
+    if (!rect) return
+    movedByHand.current = true
+    setView(current => centerOn(current, rect.x + rect.w / 2, rect.y + rect.h / 2, size.w, size.h))
+  }
   const tasks = data?.tasks ?? []
   const children = data?.children ?? []
+  /** The tickets' workers, each in the Session its card is drawn for; the sidebar no longer lists them, the canvas does. */
+  const workers = tasks.filter(task => task.sessionId)
+  const firstWorker = workers[0]
   /** The Sessions started by one card, which the canvas shows on that card rather than as a lane of their own. */
   const kidsOf = (sessionId: string) => children.filter(child => child.parentId === sessionId)
   const all = data?.conversation ?? []
@@ -481,11 +499,16 @@ export function CanvasPage({ intervalMs = POLL_MS }: { intervalMs?: number }) {
       </section>
       <section className="dt-canvas-lane" style={{ left: (LANE_WIDTH + LANE_GAP) * 2, width: LANE_WIDTH }}><h2 className="dt-canvas-lane-title">{t('canvas.lane.workers')}</h2>
         <div className="dt-canvas-stack">
-          {tasks.filter(task => task.sessionId).map(task => {
+          {workers.map(task => {
             const id = `worker:${task.sessionId}`
-            return <article key={id} className="dt-canvas-card" data-node={id} data-kind="worker" style={place(id)} onPointerDown={stop}>
+            // What the worker's Session says that its dot cannot, each a thing the sidebar said of its row; the strongest
+            // colours the card's edge, as a ticket's stage does, so it shows at a size the words do not.
+            const tags = workerTags({ waiting: task.waiting, unread: completionUnread(status, task.sessionId) })
+            return <article key={id} className="dt-canvas-card" data-node={id} data-kind="worker" data-tone={tags[0]?.tone}
+              style={place(id)} onPointerDown={stop}>
               <header className="dt-canvas-card-head">
                 <h3 className="dt-canvas-card-title dt-canvas-handle" tabIndex={0} {...handle(id)}><Icon name="running" size={14} />{t('canvas.worker')}</h3>
+                {tags.map(tag => <Tag key={tag.key} tone={tag.tone}>{t(tag.key)}</Tag>)}
                 <StateDot state={task.live ? 'ongoing' : 'idle'} />
               </header>
               <p className="dt-canvas-clamp" title={task.title}>{t('canvas.workerOf', { title: task.title })}</p>
@@ -558,8 +581,8 @@ export function CanvasPage({ intervalMs = POLL_MS }: { intervalMs?: number }) {
     {mini && <div className="dt-canvas-minimap" role="button" tabIndex={0} aria-label={t('canvas.minimap')} onPointerDown={stop}
       onClick={event => {
         const box = event.currentTarget.getBoundingClientRect(), inside = union(cover, 24)
-        setView({ scale: view.scale, x: size.w / 2 - ((event.clientX - box.left - mini.x) / mini.scale + inside.x) * view.scale,
-          y: size.h / 2 - ((event.clientY - box.top - mini.y) / mini.scale + inside.y) * view.scale })
+        setView(current => centerOn(current, (event.clientX - box.left - mini.x) / mini.scale + inside.x,
+          (event.clientY - box.top - mini.y) / mini.scale + inside.y, size.w, size.h))
       }}>
       {lanesOf.map(([id, rect]) => <span key={id} className="dt-canvas-mini-lane"
         style={{ left: rect.x * mini.scale + mini.x, top: rect.y * mini.scale + mini.y, width: rect.w * mini.scale, height: rect.h * mini.scale }} />)}
@@ -574,6 +597,10 @@ export function CanvasPage({ intervalMs = POLL_MS }: { intervalMs?: number }) {
       {error && <span className="dt-error" role="alert">{error.message}</span>}
       {data && data.paused && <Tag tone="quiet">{t('dock.paused')}</Tag>}
       {data && <span className="dt-canvas-bar-sum"><StateDot state={dockDot(tasks)} />{t('canvas.needsYou', { count: String(data.awaiting) })}</span>}
+      {/* The sidebar hides the workers' rows; the canvas is where they are, so it says how many and takes the operator to them. */}
+      {firstWorker && <Button variant="ghost" size="sm" icon={<Icon name="session" size={14} />}
+        title={t('canvas.hiddenWorkersHint')} onClick={() => focusOn(`worker:${firstWorker.sessionId}`)}>
+        {t('canvas.hiddenWorkers', { count: String(workers.length) })}</Button>}
       <Button variant="ghost" size="sm" disabled={!needs} onClick={() => { setSelected(needs?.id); setSent(false) }}>{t('canvas.pickNeed')}</Button>
     </nav>
   </div>

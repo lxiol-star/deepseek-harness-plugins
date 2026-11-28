@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.20 — 2026-11-28
+
+侧栏不再列出执行器会话之后，画布接住侧栏那一行独有的两个信息：**回合已结束但没人看**，与**执行器在等你的审批/回答**。两者不同源，因为宿主把它们放在不同的地方。
+
+- **取证**（DSH 0.2.2-rc.5，只读 `app.asar` 里的源码）：侧栏的 `status.completionUnread` 是 **Web 客户端自己记的**——`UiSession.completionUnread` 在 `api-session/status` 从 running 变 stopped、且该会话不在主视图时记一笔，打开它或它再次开跑即清除；"主视图"是 `SessionRetainInfo`（"Local ownership counts … never persisted"）。宿主没有任何已读/未读接口，`AgentStatus` 只有 `idle | running`，所以后端说不了"没人看"。`pendingInteraction` 在宿主侧有对应事实：会话事件 `approval/asked` → `approval/decided`（按 `id` 配对），以及 `userQuestions` 会话投影（`questions.active`，含 approval / plan-review / question 三种 intent）。`TaskView` 此前两者都没有：`stage: 'person'` 说的是**工单**在等人，执行器会话里卡着一个审批时工单仍是 `working` + `live: true`。
+- **未读：与侧栏同源，后端不加字段。** 画布订阅宿主前端的 `uiSession.sessionStatus`——侧栏读的就是这份快照——按 `task.sessionId` 读它的 `completionUnread`。"打开那个会话 = 已读"由宿主自己维护：插件不保存任何已读状态，也不新增接口。该服务的包不在插件依赖里，所以句柄用 cordis 的服务名查找（`ctx.get('uiSession')`）拿到，无类型，每个字段在运行时收窄，不用 `any`。
+- **拿不到就不显示。** 服务不存在、不是带 `subscribe` / `getSnapshot` 的对象、订阅不上、快照不是 Map、没有该会话的条目、字段不是 `true`——角标一律不画，不抛错，不影响画板轮询。宿主升级改了内部形状时，结果是角标安静地消失。
+- **等你处理：`GET tasks` 新增 `waiting`**（只在为真时出现）：执行器会话在回合里等人——自己发起的审批没人裁决、`ask_user_question` 正在问、或问过的问题仍可回答。来自会话日志与宿主的 `userQuestions` 投影；没有该投影的宿主上，前两种照样成立。
+- **画布**：
+  - 执行器卡：`completionUnread` → 「已完成 · 未读」角标；`waiting` → 「等你处理」角标（运行中也显示，因为等人的执行器本来就还在回合里）；两者都没有的卡保持原样。卡片左边框随最强的角标着色，缩小时也看得见。
+  - 底部 bar：在「需要你处理」旁加「已隐藏 N 个执行器会话」（N = 有 worker 会话的工单数），点一下把平面移到第一张执行器卡；小地图的点击改用同一个 `centerOn`。
+- 单测：`canvas.spec` +5（等你处理角标 / 未读角标随宿主快照出现与消失、只订阅一次并在卸载时退订 / 无服务与各种坏形状下不画不抛 / 纯函数）、`runtime.spec` +1（`waiting` 的三种来源与投影读不到时的退路）、`tasks.spec` +1。全量 1280 通过（基线 1273）。
+
 ## 0.2.19 — 2026-11-28
 
 工具级进度在**真实隔离实例**里跑通了，并补上一个"永远挂着"的边界。

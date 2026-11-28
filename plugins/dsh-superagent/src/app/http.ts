@@ -36,7 +36,8 @@ export interface HttpHost {
   readonly sourceLinks: Pick<TextCache, 'entries'>
   readonly sources: SourceRegistry
   readonly prompts: Pick<Prompts, 'current' | 'version' | 'history' | 'preview' | 'save' | 'defaultChanged'>
-  readonly sessions: Pick<Sessions, 'status' | 'notify' | 'delivery' | 'todoList' | 'ask' | 'say' | 'conversation' | 'active' | 'toolNow' | 'children'>
+  readonly sessions: Pick<Sessions, 'status' | 'notify' | 'delivery' | 'todoList' | 'ask' | 'say' | 'conversation' | 'active' | 'toolNow' | 'children'
+    | 'waiting'>
   readonly settings: Pick<Settings, 'view' | 'save' | 'pause' | 'sync' | 'refreshLabels'>
   readonly engine: EngineForPeople
   readonly executor: Pick<DshExecutor, 'activeCount' | 'running'>
@@ -160,6 +161,7 @@ function routes(runtime: HttpHost): Routes {
     'GET tasks': () => tasksView({ masterId: runtime.masterId, active: runtime.sessions.active(runtime.masterId),
       paused: runtime.store.settings().paused, maxWorkers: runtime.store.settings().executor.maxWorkers,
       openTickets: () => runtime.store.tickets.open(), live: ticket => runtime.executor.running(ticket),
+      waiting: sessionId => runtime.sessions.waiting(sessionId),
       todos: sessionId => runtime.sessions.todoList(sessionId), tool: sessionId => runtime.sessions.toolNow(sessionId),
       children: () => runtime.sessions.children(),
       conversation: () => runtime.sessions.conversation() }),
