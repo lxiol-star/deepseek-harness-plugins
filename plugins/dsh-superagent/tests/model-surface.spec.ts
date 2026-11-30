@@ -39,7 +39,12 @@ interface Skill { name: string; description: string; content: string }
  */
 // The orchestrator's budget carries the child-workspace tool (`orchestrator_workspaces`), which an operator's cleanup needs;
 // nothing else on the surface grew. Raise it again only with a trim or a capability the model cannot reach otherwise.
-const BUDGET: Record<Role, number> = { orchestrator: 60_500, worker: 40_500 }
+// 0.2.24 raised it once more, for `orchestrator_ticket_close`: without it the main Session can only clear a finished ticket
+// with `orchestrator_ticket_dismiss`, which records work a worker reported ready as stopped by a person. Its fixed cost alone
+// (name, parameter schema, wrapper) is about 320 characters, so no wording of it would have fit the old ceiling. The one other
+// change on the surface is the sentence in `orchestrator_ticket_dismiss` that points at the new tool (+46), which keeps the main
+// Session from clearing work that is done; every other description, prompt and skill is as long as it was.
+const BUDGET: Record<Role, number> = { orchestrator: 60_800, worker: 40_500 }
 const PROMPTS = 'prompts/, skills/', TOOLS = 'src/app/tools/', SESSIONS = 'src/app/sessions.ts'
 const NOTICES = 'src/app/notices.ts', LINKS = 'src/app/links.ts', ASSESSMENT = 'src/app/assessment.ts'
 const EXECUTOR = 'src/executor/dsh.ts', ERRORS = 'src/core/errors.ts'

@@ -421,12 +421,27 @@ var Tickets = class extends EnginePart {
 		return this.require(ticketId);
 	}
 	/**
-	* A person dismisses a ticket's record: an open ticket is ended as stopped by a person first, then the record is marked so
-	* lists and the panel leave it out. The stored history keeps it for audit.
+	* A person closes a ticket as `outcome`: its work is done, nothing is left to do, or they stopped it; `reason` says why in
+	* words. The record stays in the stored history and in the lists of ended tickets, which is what makes this the way to close
+	* work that finished, where `dismiss` says the record should not have existed. Like any end (see `end`) the ticket lets go of
+	* the messages its worker never received, so a caller shows how many that are before it asks. A ticket that ended already is
+	* left as it ended.
+	* @throws UserError when the ticket is unknown.
+	*/
+	close(ticketId, outcome, reason) {
+		this.end(ticketId, "human", outcome, this.now(), reason);
+		return this.require(ticketId);
+	}
+	/**
+	* A person dismisses a ticket's record: an open ticket is ended by a person first, then the record is marked so lists and
+	* the panel leave it out. The stored history keeps it for audit. An open ticket ends as completed when its worker's latest
+	* report is `ready`: work that finished and waits for review is not work a person stopped. Every other open ticket ends as
+	* stopped.
 	* @throws UserError when the ticket is unknown.
 	*/
 	dismiss(ticketId) {
-		if (liveTicket(this.require(ticketId))) this.end(ticketId, "human", "stopped", this.now(), "dismissed");
+		const current = this.require(ticketId);
+		if (liveTicket(current)) this.end(ticketId, "human", latestReport(current)?.state === "ready" ? "completed" : "stopped", this.now(), "dismissed");
 		const ticket = this.require(ticketId);
 		ticket.dismissed = true;
 		ticket.updatedAt = this.now();
@@ -1803,8 +1818,18 @@ var Engine = class {
 		return this.repo.atomic(() => this.tickets.stop(ticketId, reason));
 	}
 	/**
-	* A person clears a ticket from the panel: an open one is ended as stopped by a person first, and the record is marked
-	* dismissed so lists leave it out. The stored history keeps it.
+	* A person closes a ticket as its work being done (`completed`), as having nothing left to do (`dropped`), or as stopped by
+	* them (`stopped`), saying why in `reason`: an open ticket ends so, and its record stays in the history and the lists of
+	* ended tickets, where `dismissTicket` hides it. Its worker never receives the messages that waited for it, as at any end.
+	* A ticket that ended already is left as it ended.
+	* @throws UserError when the ticket is unknown.
+	*/
+	closeTicket(ticketId, outcome, reason) {
+		return this.repo.atomic(() => this.tickets.close(ticketId, outcome, reason));
+	}
+	/**
+	* A person clears a ticket from the panel: an open one is ended by a person first, as completed when its worker reported
+	* ready and as stopped otherwise, and the record is marked dismissed so lists leave it out. The stored history keeps it.
 	* @throws UserError when the ticket is unknown.
 	*/
 	dismissTicket(ticketId) {
@@ -8661,7 +8686,8 @@ const ticketLine = (ticketId, title) => `[ticket ${ticketId} · ${oneLine(title)
 * The tasks of the main Session as its views show them: every open ticket with its stage, the group that stage puts it in
 * (`ticketBucket`: what waits for whom), its worker's latest report and todo list, and whether that worker holds a slot right
 * now, beside the main Session's own state. A read model over the store and the executor's live state: it writes nothing, so
-* the composer dock and the task canvas poll it.
+* the composer dock and the task canvas poll it. It also says what a batch close of a group would do (`batchCloseView`), which
+* the route that closes shows a person before anything ends.
 */
 /** The longest question about a ticket that the task views send, in characters. */
 const ASK_MAX = 4e3;
@@ -8742,6 +8768,36 @@ function tasksView(host) {
 		...masterTool ? { masterTool } : {},
 		children: host.children(),
 		conversation: host.conversation()
+	};
+}
+/**
+* The groups a batch close takes and the outcome it closes each with: work a worker left for review is done, and what waits for a
+* slot or for a Trigger and got neither is dropped. A group left out is closed one ticket at a time, since a failed or blocked
+* worker, a question to answer, and work that runs each take a person's judgement of their own.
+*/
+const BATCH_OUTCOME = {
+	review: "completed",
+	queued: "dropped",
+	idle: "dropped"
+};
+/**
+* What a batch close of `buckets` would do, each of which `BATCH_OUTCOME` closes with one outcome: the tickets the task list
+* shows for them, dismissed ones aside, each with the Inputs its end lets go. The list is all a confirm closes, no more.
+*/
+function batchCloseView(host, buckets) {
+	const wanted = new Set(buckets);
+	const unread = new Map(host.openTickets().map((ticket) => [ticket.id, ticket.undelivered.length]));
+	const tickets = tasksView(host).tasks.filter((task) => wanted.has(task.bucket)).map((task) => ({
+		id: task.id,
+		title: task.title,
+		bucket: task.bucket,
+		...task.todos && task.todos.total > 0 ? { progress: `${task.todos.done}/${task.todos.total}` } : {},
+		unread: unread.get(task.id) ?? 0
+	}));
+	return {
+		outcome: BATCH_OUTCOME[buckets[0]],
+		tickets,
+		unreadWillDrop: tickets.reduce((sum, ticket) => sum + ticket.unread, 0)
 	};
 }
 /**
@@ -8938,6 +8994,19 @@ const SaveRequest = z.object({
 	value: z.unknown(),
 	revision: z.number().int().nonnegative()
 });
+const CloseBody = z.object({
+	ticket_id: z.string().min(1),
+	outcome: z.enum([
+		"completed",
+		"dropped",
+		"stopped"
+	]),
+	reason: z.string().trim().min(1).max(200).optional()
+}).strict();
+const ClosePreviewBody = z.object({ buckets: z.array(z.enum(TASK_BUCKETS)).min(1) }).strict();
+const CloseConfirmBody = z.object({ token: z.string().min(1) }).strict();
+/** How long a batch close's preview stays confirmable: the list it showed is the list that closes, and a stale list misleads. */
+const CLOSE_PREVIEW_TTL = 3e5;
 /**
 * The tower missions of this workspace, folded into the task list only when a tower actually ran in it. A canvas that cannot read
 * a tower's plan still has to draw the tickets, so a Host without this reader — or a state file that fails mid-read — costs the
@@ -8951,6 +9020,22 @@ async function towerOf(runtime) {
 		return {};
 	}
 }
+/** What the task views read from the runtime: the open tickets, the main Session's state, and each managed Session's live state. */
+function taskHost(runtime) {
+	return {
+		masterId: runtime.masterId,
+		active: runtime.sessions.active(runtime.masterId),
+		paused: runtime.store.settings().paused,
+		maxWorkers: runtime.store.settings().executor.maxWorkers,
+		openTickets: () => runtime.store.tickets.open(),
+		live: (ticket) => runtime.executor.running(ticket),
+		waiting: (sessionId) => runtime.sessions.waiting(sessionId),
+		todos: (sessionId) => runtime.sessions.todoList(sessionId),
+		tool: (sessionId) => runtime.sessions.toolNow(sessionId),
+		children: () => runtime.sessions.children(),
+		conversation: () => runtime.sessions.conversation()
+	};
+}
 function routes(runtime) {
 	const { store } = runtime;
 	const ticket = (id) => {
@@ -8958,22 +9043,16 @@ function routes(runtime) {
 		return id;
 	};
 	const promptBody = (input) => input.body(4 * runtime.machine.promptMaxChars.get() + 4096);
+	const previews = /* @__PURE__ */ new Map();
+	const livePreviews = () => {
+		const now = Date.now();
+		for (const [token, preview] of previews) if (preview.expires <= now) previews.delete(token);
+		return previews;
+	};
 	return {
 		"GET state": () => stateView(runtime),
 		"GET tasks": async () => ({
-			...tasksView({
-				masterId: runtime.masterId,
-				active: runtime.sessions.active(runtime.masterId),
-				paused: runtime.store.settings().paused,
-				maxWorkers: runtime.store.settings().executor.maxWorkers,
-				openTickets: () => runtime.store.tickets.open(),
-				live: (ticket) => runtime.executor.running(ticket),
-				waiting: (sessionId) => runtime.sessions.waiting(sessionId),
-				todos: (sessionId) => runtime.sessions.todoList(sessionId),
-				tool: (sessionId) => runtime.sessions.toolNow(sessionId),
-				children: () => runtime.sessions.children(),
-				conversation: () => runtime.sessions.conversation()
-			}),
+			...tasksView(taskHost(runtime)),
 			...await towerOf(runtime)
 		}),
 		"POST tasks/:id/ask": async ({ params, body }) => {
@@ -9060,6 +9139,71 @@ function routes(runtime) {
 			const id = ticket(params.id);
 			runtime.engine.dismissTicket(id);
 			return { dismissed: true };
+		},
+		"POST tickets/close": async ({ body }) => {
+			const request = CloseBody.parse(await body());
+			const id = ticket(request.ticket_id);
+			const before = store.tickets.get(id);
+			const open = liveTicket(before);
+			const unreadDropped = open ? before.undelivered.length : 0;
+			const ended = runtime.engine.closeTicket(id, request.outcome, request.reason);
+			if (open) runtime.requestPass();
+			return {
+				closed: open,
+				outcome: ended.ended?.outcome ?? request.outcome,
+				unreadDropped
+			};
+		},
+		"POST tickets/close/preview": async ({ body }) => {
+			const { buckets } = ClosePreviewBody.parse(await body());
+			const refused = buckets.filter((bucket) => !(bucket in BATCH_OUTCOME));
+			if (refused.length) throw new RouteError(400, `The ${refused.join(", ")} group${refused.length > 1 ? "s are" : " is"} not closed in bulk: each of its tickets takes a person's own judgement. Close them one at a time with POST tickets/close.`);
+			const taken = [...new Set(buckets)];
+			const outcome = BATCH_OUTCOME[taken[0]];
+			if (taken.some((bucket) => BATCH_OUTCOME[bucket] !== outcome)) throw new RouteError(400, "Close each group on its own: review ends as completed, and queued and idle end as dropped.");
+			const preview = batchCloseView(taskHost(runtime), taken);
+			const token = randomBytes(16).toString("hex");
+			livePreviews().set(token, {
+				outcome,
+				buckets: new Set(taken),
+				ids: preview.tickets.map((item) => item.id),
+				expires: Date.now() + CLOSE_PREVIEW_TTL
+			});
+			return {
+				token,
+				...preview
+			};
+		},
+		"POST tickets/close/confirm": async ({ body }) => {
+			const { token } = CloseConfirmBody.parse(await body());
+			const preview = livePreviews().get(token);
+			if (!preview) throw new RouteError(400, "This preview expired or was confirmed already. Preview the group again.");
+			livePreviews().delete(token);
+			const now = new Map(tasksView(taskHost(runtime)).tasks.map((task) => [task.id, task.bucket]));
+			const result = {
+				outcome: preview.outcome,
+				closed: [],
+				skipped: [],
+				unreadDropped: 0
+			};
+			for (const id of preview.ids) {
+				const bucket = now.get(id);
+				if (!bucket) result.skipped.push({
+					id,
+					reason: "ended"
+				});
+				else if (!preview.buckets.has(bucket)) result.skipped.push({
+					id,
+					reason: "moved"
+				});
+				else {
+					result.unreadDropped += store.tickets.get(id).undelivered.length;
+					runtime.engine.closeTicket(id, preview.outcome);
+					result.closed.push(id);
+				}
+			}
+			if (result.closed.length) runtime.requestPass();
+			return result;
 		},
 		"POST executor/pause": async ({ body }) => runtime.settings.pause(z.object({ paused: z.boolean() }).parse(await body()).paused, "panel"),
 		"PUT settings/:block": async ({ params, body }) => {
@@ -10563,12 +10707,33 @@ function mainTools(host, agent) {
 		}),
 		tool({
 			name: "orchestrator_ticket_dismiss",
-			description: "Clear a failed, blocked or finished ticket from the lists when asked; an open one is stopped first.",
+			description: "Clear a ticket's record from the lists when asked; an open one is ended first. To close work and keep its record, use orchestrator_ticket_close.",
 			schema: z.object({ ticket_id: z.string() }).strict(),
 			execute: async (args) => routed(host, {
 				reason: "Dismissed the ticket record",
 				ticketId: host.engine.dismissTicket(args.ticket_id).id
 			})
+		}),
+		tool({
+			name: "orchestrator_ticket_close",
+			description: "Close an open ticket and keep its record: completed when its worker reported ready and the operator accepts the work; dropped when nothing is left to do; stopped when the operator calls the work off. Unread messages are let go.",
+			schema: z.object({
+				ticket_id: z.string(),
+				outcome: z.enum([
+					"completed",
+					"dropped",
+					"stopped"
+				])
+			}).strict(),
+			execute: async (args) => {
+				const before = host.store.tickets.get(args.ticket_id);
+				const unread = before && liveTicket(before) ? before.undelivered.length : 0;
+				const ticket = host.engine.closeTicket(args.ticket_id, args.outcome);
+				return routed(host, {
+					reason: !before || !liveTicket(before) ? `The ticket already ended as ${ticket.ended?.outcome}; nothing changed` : `Closed the ticket as ${args.outcome}${unread ? `; its worker never received ${unread} of its messages, which were let go` : ""}`,
+					ticketId: ticket.id
+				});
+			}
 		}),
 		tool({
 			name: "orchestrator_ticket_request_status",

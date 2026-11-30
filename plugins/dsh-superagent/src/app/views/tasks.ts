@@ -2,9 +2,11 @@
  * The tasks of the main Session as its views show them: every open ticket with its stage, the group that stage puts it in
  * (`ticketBucket`: what waits for whom), its worker's latest report and todo list, and whether that worker holds a slot right
  * now, beside the main Session's own state. A read model over the store and the executor's live state: it writes nothing, so
- * the composer dock and the task canvas poll it.
+ * the composer dock and the task canvas poll it. It also says what a batch close of a group would do (`batchCloseView`), which
+ * the route that closes shows a person before anything ends.
  */
 import { latestAssignment, type Ticket, type TicketStage } from '../../core/index.ts'
+import type { CloseOutcome } from '../../core/tickets.ts'
 import { ticketLine } from '../../core/questions.ts'
 import type { Exchange, Todos } from '../sessions.ts'
 import { ticketSummary } from './records.ts'
@@ -175,6 +177,45 @@ export function tasksView(host: TasksHost): TasksView {
     awaiting: buckets.failed + buckets.answer + buckets.review, queued: buckets.queued,
     total: tasks.length, buckets, tasks,
     ...masterTool ? { masterTool } : {}, children: host.children(), conversation: host.conversation() }
+}
+
+/**
+ * The groups a batch close takes and the outcome it closes each with: work a worker left for review is done, and what waits for a
+ * slot or for a Trigger and got neither is dropped. A group left out is closed one ticket at a time, since a failed or blocked
+ * worker, a question to answer, and work that runs each take a person's judgement of their own.
+ */
+export const BATCH_OUTCOME = { review: 'completed', queued: 'dropped', idle: 'dropped' } as const satisfies Partial<Record<TaskBucket, CloseOutcome>>
+/** A group a batch close takes. */
+export type BatchBucket = keyof typeof BATCH_OUTCOME
+/** One ticket a batch close would end, as its preview lists it: what tells it from the others, and what its end lets go. */
+export interface BatchCloseTicket {
+  id: string
+  title: string
+  bucket: TaskBucket
+  /** The worker's todo list as `done/total`, once it wrote one that counts. */
+  progress?: string
+  /** The Inputs that reached the ticket and that its worker did not receive; its end lets them go. */
+  unread: number
+}
+/** What closing the open tickets of the groups named would do. Nothing is closed here: a person reads this first. */
+export interface BatchClosePreview {
+  outcome: CloseOutcome
+  /** The tickets, in the order the task list shows them. */
+  tickets: BatchCloseTicket[]
+  /** The Inputs the ends let go, every ticket counted. */
+  unreadWillDrop: number
+}
+/**
+ * What a batch close of `buckets` would do, each of which `BATCH_OUTCOME` closes with one outcome: the tickets the task list
+ * shows for them, dismissed ones aside, each with the Inputs its end lets go. The list is all a confirm closes, no more.
+ */
+export function batchCloseView(host: TasksHost, buckets: readonly BatchBucket[]): BatchClosePreview {
+  const wanted = new Set<string>(buckets)
+  const unread = new Map(host.openTickets().map(ticket => [ticket.id, ticket.undelivered.length]))
+  const tickets = tasksView(host).tasks.filter(task => wanted.has(task.bucket)).map((task): BatchCloseTicket => ({ id: task.id, title: task.title,
+    bucket: task.bucket, ...task.todos && task.todos.total > 0 ? { progress: `${task.todos.done}/${task.todos.total}` } : {},
+    unread: unread.get(task.id) ?? 0 }))
+  return { outcome: BATCH_OUTCOME[buckets[0]!], tickets, unreadWillDrop: tickets.reduce((sum, ticket) => sum + ticket.unread, 0) }
 }
 
 /**

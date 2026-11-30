@@ -7,6 +7,14 @@ import type { SetupProblem } from '../setup.ts'
 
 /** Host rejection identified by a structured user error code and interpolation values. */
 export interface UserFailure { code: UserErrorCode; values: Record<string, string> }
+/** How a person closes a ticket: its work is done, nothing is left to do, or they stopped it. */
+export type CloseOutcome = Api['POST tickets/close']['body']['outcome']
+/** What a batch close's preview says of one ticket: which it is, and the Inputs its end lets go. */
+export type BatchCloseTicket = ApiResponse<'POST tickets/close/preview'>['tickets'][number]
+/** What closing a group's tickets would do, under the token that confirms exactly that list, once. */
+export type ClosePreview = ApiResponse<'POST tickets/close/preview'>
+/** What a confirmed batch close did. */
+export type CloseBatchResult = ApiResponse<'POST tickets/close/confirm'>
 /**
  * Represents a failed management API request with a localized message and structured diagnostic details.
  * Thrown by API callers and inspected by UI views and draft state to distinguish validation issues, missing records,

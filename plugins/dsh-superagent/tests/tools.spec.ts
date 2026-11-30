@@ -105,6 +105,36 @@ it('keeps the main Session\'s resources from an Executor Session, which lists on
   expect(offered).not.toMatch(/preview/i)
 })
 
+it('closes a ticket as the main Session is told, keeps its record, and says how many messages its worker never read', async () => {
+  const { ticket } = await h.acceptedTicket(feishu('1', '@bot 修一下回归'))
+  // A message the worker has not read, as one that arrived while it worked would be.
+  const stored = h.runtime.store.tickets.get(ticket.id)!
+  h.runtime.store.tickets.save({ ...stored, inputs: [...stored.inputs, { id: 'input:late', kind: 'text', text: 'later', at: new Date().toISOString() }],
+    undelivered: ['input:late'] })
+  const run = (name: string, args: unknown) => h.runTool(h.runtime.masterId, name, args)
+  // The tool takes one of the three outcomes a person may give, and its description says which fits what.
+  const close = h.tools.get(h.runtime.masterId)!.get('orchestrator_ticket_close') as unknown as { description: string; parameters: { properties: Record<string, { enum?: string[]; description?: string }> } }
+  expect(close.parameters.properties.outcome!.enum).toEqual(['completed', 'dropped', 'stopped'])
+  // The description says which outcome fits what, and what any end does to what the worker never read.
+  for (const word of ['reported ready', 'nothing is left to do', 'calls the work off', 'Unread messages are let go']) expect(close.description).toContain(word)
+  expect(await run('orchestrator_ticket_close', { ticket_id: ticket.id, outcome: 'completed' }))
+    .toEqual({ reason: 'Closed the ticket as completed; its worker never received 1 of its messages, which were let go',
+      // The card words the end by its outcome, as it does for any end without a reason of its own.
+      ticket: expect.objectContaining({ ticket_id: ticket.id, state: 'completed', ended: { at: expect.any(String), by: 'human', reason: 'completed' } }) })
+  expect(h.runtime.store.tickets.get(ticket.id)).not.toHaveProperty('dismissed')
+  expect(h.runtime.store.tickets.get(ticket.id)!.undelivered).toEqual([])
+  // The tool takes the ticket and the outcome, and nothing else: the record carries no reason a model wrote on its own.
+  await expect(run('orchestrator_ticket_close', { ticket_id: ticket.id, outcome: 'dropped', reason: 'because' })).rejects.toThrow('reason')
+  // A ticket that ended is left as it ended, and the tool says so rather than claiming a close.
+  expect(await run('orchestrator_ticket_close', { ticket_id: ticket.id, outcome: 'dropped' }))
+    .toMatchObject({ reason: 'The ticket already ended as completed; nothing changed', ticket: { ticket_id: ticket.id, state: 'completed' } })
+  expect(h.runtime.store.tickets.get(ticket.id)!.ended).toEqual({ at: expect.any(String), by: 'human', outcome: 'completed' })
+  // The tool points at a close for work that is done; a dismissal is for a record that should not have existed.
+  const dismiss = h.tools.get(h.runtime.masterId)!.get('orchestrator_ticket_dismiss') as unknown as { description: string }
+  expect(dismiss.description).toContain('orchestrator_ticket_close')
+  await expect(run('orchestrator_ticket_close', { ticket_id: 'ticket-none', outcome: 'stopped' })).rejects.toThrow('Unknown ticket')
+})
+
 it('answers every routing tool in one shape: the decision it recorded, why, and the ticket card', async () => {
   const { ticket, sessionId } = await h.acceptedTicket(feishu('1', '@bot 修一下回归'))
   const card = expect.objectContaining({ ticket_id: ticket.id })

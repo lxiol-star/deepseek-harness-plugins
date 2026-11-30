@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.24 — 2026-11-30
+
+做完的工单有了正式的出口。此前 `dismiss()` 对一切未结束工单一律 `end(id, 'human', 'stopped', …, 'dismissed')`：worker 已报 `ready`、等人验收的工单被「清除」后，审计上写着「人工停止」。而 `dismissed` 的语义是「这条记录不该存在」，会连历史一起藏。`Tickets.end()` 才是正规出口，`TicketOutcome` 本来就有 `'completed'`，但它有副作用——`letGo()` 丢弃 worker 没读的消息、清 `attention` / `delivery`——所以「做完了」该走 end，而批量关之前必须让人看见会丢什么。
+
+- **`Tickets.close(ticketId, outcome, reason?)`**（`src/core/tickets.ts`）：复用 `end(ticketId, 'human', outcome, now, reason)`，**不设 `dismissed`**；`outcome` 取 `CloseOutcome = 'completed' | 'dropped' | 'stopped'`（`merged` / `closed` 是线程关闭的事实，不是人说了算的）。已结束的工单原样不动。`Engine.closeTicket` 同时进 `EngineForMainSession` 与 `EngineForPeople`。
+- **修正 `dismiss()`**：对最新 report 为 `ready` 的未结束工单改记 `outcome: 'completed'`，其余仍是 `'stopped'`；`reason` 仍是 `'dismissed'`，历史照旧保留。
+- **主会话工具 `orchestrator_ticket_close`**（`src/app/tools/main.ts`）：参数 `ticket_id` + `outcome`（枚举），描述写明三种 outcome 的适用场景；返回会报「它的 worker 有 N 条消息没收到、已丢弃」，对已结束的工单则说「已按 X 结束、未改动」。`orchestrator_ticket_dismiss` 的描述指向它，免得主会话把「做完了」又拿去清除。
+- **HTTP**（`src/app/http.ts`，契约在 `src/app/api.ts`）：
+  - `POST tickets/close` `{ ticket_id, outcome, reason? }` → `{ closed, outcome, unreadDropped }`。对已结束的工单返回 `closed: false` 和它真正的 outcome（可能是 `merged`），不谎报。
+  - `POST tickets/close/preview` `{ buckets }` → `{ token, outcome, tickets: [{ id, title, bucket, progress?, unread }], unreadWillDrop }`。服务端固定映射：`review → completed`，`queued | idle → dropped`；`failed` / `answer` / `running` 返回 **400 并说明原因**（这三组逐张判断，不批量）；两组 outcome 不同（如 `review` + `idle`）也 400。`unread` 来自 `ticket.undelivered.length`，正是 `end()` 会丢的那批。preview 接受 bucket 数组是因为 dock 把排队中 + 等待新触发合成一个「其他」组、共用一个标题。
+  - `POST tickets/close/confirm` `{ token }` → `{ outcome, closed[], skipped[], unreadDropped }`。token 随机 32 位 hex、**5 分钟过期、只能用一次**、绑定预览列出的精确 id 集合；confirm **只关这些**，期间已结束的（`reason: 'ended'`）或已离开该分组的（`'moved'`，比如 idle 工单刚被触发开始跑）跳过并在响应里报告。请求体 `.strict()`，往里塞 `ticket_ids` 直接 400。
+- **任务条**（`src/client/dock.tsx`）：每张卡一个「⋯」→ `Modal`（`SegmentedControl` 三选一，默认按分组：待你审阅→已完成，排队 / 等待→无需处理，其余→人工停止；可选原因；确定 / 取消）。「待你审阅」组标题右侧是「全部标记完成」，「其他」组是「全部关闭（无需处理）」——点击先预览（列出每张工单 + 各自未读数，总数 >0 时警示），确认才发 confirm。需处理 / 等你回答 / 执行中三组**没有**批量入口，也不新增重试（重试留在画布）。「查看报告」和「⋯」是两个独立控件。`aria-label` 走 locales；`Modal` 自带焦点进入 / Esc 关闭 / 焦点还回原按钮。没勾选工单时，提示显示在标题行。
+- **中英同步**：新增 `dock.close*` / `dock.closed*` 共 24 个键；`tests/locales.spec.ts` 校验占位符一致。
+- **没动 `client.css`**：复用 `Modal` / `Button` / `SegmentedControl` / `Tag` / `KeyValues`，组标题行与预览列表用少量内联 style（沿用 M4 的先例）。
+- 已知限制：单张关闭的对话框只能给通用提示「worker 还没读到的消息会被丢弃」，具体数字要等响应（`unreadDropped`）才知道——`TaskView` 没带 `undelivered` 数，本版不改 `GET tasks` 的契约。
+- **主会话工具的字符预算**（`tests/model-surface.spec.ts`）：60,500 → 60,800。新工具的固定成本 ≈320（name 25 + 参数 JSON 252 + 包装 40），加它之前的剩余额度只有 ≈326——描述写成 0 字都顶格，所以这次提额走的是棘轮自己注释里立的规矩（"a capability the model cannot reach otherwise"）：没有 `orchestrator_ticket_close`，主会话只能用 `dismiss` 把做完工单记成「人工停止」。核实过表面没有别的增长：与 base 逐一对比，只多了这一个工具（描述 230 字符），且只有 `orchestrator_ticket_dismiss` 的描述变长（102 → 148，指向 `close` 的那句话）；prompts / skills / 其余描述一字未动。worker 预算 40,500 不变。
+
 ## 0.2.23 — 2026-11-30
 
 任务条按**谁在等什么**分组。截图里 40 张工单混作一列：至少 7 张进度 100%（8/8、9/9、10/10、7/7）的工单和「等待新触发」排在一起，看不出哪些要人动手。原因不是没分类，而是 `ticketStage()` 只有 4 种粗粒度 stage，旧排序把所有 `person` 混成第一档——worker 报 `ready` 之后「等人审阅」和「执行器在回合里问你一个问题」挤在一处。

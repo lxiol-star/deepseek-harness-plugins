@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, expect, vi } from 'vitest'
 import { z } from 'zod'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { Api, ApiResponse, RouteParams } from '../../src/app/api.ts'
+import type { Api, ApiResponse, CloseBatchResult, RouteParams } from '../../src/app/api.ts'
 import { SKILL_NAME, SKILL_PREFIX, TEAM_SECTIONS, builtInBase, builtInPart, builtInParts, composePrompt, composeSkill, defaultPrompts,
   environmentSection, policySection, promptParts } from '../../src/app/prompts.ts'
 import type { DroppedReply, HistoryView, Problem, PromptsView, SetupView, SourceStatusRow, SourceView, StateView, ThreadPageView,
@@ -119,6 +119,22 @@ export interface PanelServer {
   opened: string[]
   dropped: DroppedReply[]
   failing: Extract<Problem, { kind: 'outgoing' }>['outgoing'][]
+  /** Tickets closed one at a time with {@link POST tickets/close}, as the dock closed them. */
+  closes: Body<'POST tickets/close'>[]
+  /** The unread Inputs each single close reports it let go. */
+  closeUnread?: number | undefined
+  /** The groups each batch preview named, in the order the dock asked. */
+  closePreviews: TaskBucket[][]
+  /** A refusal in place of a preview's answer: the message the Host would send. */
+  closeRefused?: string | undefined
+  /** What a preview answers, the empty preview aside. */
+  closePreview?: ApiResponse<'POST tickets/close/preview'> | undefined
+  /** The token each confirm sent. */
+  closeConfirms: string[]
+  /** A refusal in place of a confirm's answer: the message the Host would send, such as an expired token. */
+  closeConfirmRefused?: string | undefined
+  /** What a confirm answers, the empty result aside. */
+  closeResult?: CloseBatchResult | undefined
 }
 export let server: PanelServer
 
@@ -280,6 +296,7 @@ function initial(): PanelServer {
     asks: [] as { id: string; question: string; files?: string[] }[],
     /** Messages said to the main Session with no ticket behind them. */
     says: [] as { text: string; files?: string[] }[],
+    closes: [], closePreviews: [], closeConfirms: [],
     /** Files written by {@link POST uploads}, under a state directory that no test reads. */
     uploads: [] as { name: string; path: string; bytes: number }[],
     /** Child Sessions the main Session started itself, served with the derived task view. */
@@ -411,6 +428,25 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
     server.tickets.open = server.tickets.open.filter(ticket => ticket.id !== params.id)
     server.person = server.person.filter(ticket => ticket.id !== params.id)
     return { dismissed: true }
+  } },
+  // Closing one ticket: the fake records the word and takes the ticket out of every list, as the Host ends it.
+  'POST tickets/close': { body: true, answer: ({ body }) => {
+    if (!ticketOf(body.ticket_id) && !server.tasks?.tasks.some(task => task.id === body.ticket_id)) return refuse(404, 'Ticket not found')
+    server.closes.push(body)
+    server.tickets.open = server.tickets.open.filter(ticket => ticket.id !== body.ticket_id)
+    server.person = server.person.filter(ticket => ticket.id !== body.ticket_id)
+    return { closed: true, outcome: body.outcome, unreadDropped: server.closeUnread ?? 0 }
+  } },
+  // A batch: what each preview named, and a test's own answer or refusal in place of an empty preview.
+  'POST tickets/close/preview': { body: true, answer: ({ body }) => {
+    server.closePreviews.push(body.buckets)
+    if (server.closeRefused) return refuse(400, server.closeRefused)
+    return server.closePreview ?? { token: 'close-token', outcome: 'completed', tickets: [], unreadWillDrop: 0 }
+  } },
+  'POST tickets/close/confirm': { body: true, answer: ({ body }) => {
+    server.closeConfirms.push(body.token)
+    if (server.closeConfirmRefused) return refuse(400, server.closeConfirmRefused)
+    return server.closeResult ?? { outcome: 'completed', closed: [], skipped: [], unreadDropped: 0 }
   } },
   'POST executor/pause': { body: true, answer: ({ body }) => {
     server.settings = { ...server.settings, paused: body.paused }

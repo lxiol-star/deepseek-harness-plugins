@@ -5,7 +5,7 @@ import type { ChildSession } from '../src/app/views/tasks.ts'
 import { EXCHANGES, replyText, todosOf } from '../src/app/sessions.ts'
 import { ticketLine } from '../src/core/questions.ts'
 import type { Mandate, Ticket } from '../src/core/index.ts'
-import { DOCK_TASKS, TASK_BUCKETS, operatorQuestion, taskRank, tasksView, ticketBucket, type TasksHost } from '../src/app/views/tasks.ts'
+import { BATCH_OUTCOME, DOCK_TASKS, TASK_BUCKETS, batchCloseView, operatorQuestion, taskRank, tasksView, ticketBucket, type TasksHost } from '../src/app/views/tasks.ts'
 
 const at = (minute: number) => `2026-11-24T10:${String(minute).padStart(2, '0')}:00.000Z`
 /** An open ticket as the store holds it, with whatever the test adds. */
@@ -89,6 +89,26 @@ it('counts a group with no ticket as zero, and nothing else', () => {
   const many = Array.from({ length: 3 }, (_, index) => ticket(`t${index}`))
   expect(tasksView(host(many)).buckets).toEqual({ failed: 0, answer: 0, review: 0, running: 0, queued: 3, idle: 0 })
   expect(tasksView(host([])).buckets).toEqual({ failed: 0, answer: 0, review: 0, running: 0, queued: 0, idle: 0 })
+})
+
+it('says what closing a group would do: its tickets in the list\'s order, each with the messages its end lets go, under the one outcome of the group', () => {
+  const unread = ticket('review2', { title: '还有一条待验收', updatedAt: at(8), assignments: [review], undelivered: ['input:1', 'input:2'] })
+  // Each ticket has a worker Session of its own, so both review tickets bring their todo list.
+  const view = batchCloseView(host([...running, unread], { todos: sessionId => sessionId.startsWith('worker-review')
+    ? { done: 8, total: 8, current: '' } : todos.get(sessionId) }), ['review'])
+  // Work left for review is done: the outcome is the group's, not a choice the caller makes.
+  expect(view.outcome).toBe('completed')
+  // Only the group's tickets, newest first as the task list has them, with what tells one from another and what its end lets go.
+  expect(view.tickets).toEqual([{ id: 'review2', title: '还有一条待验收', bucket: 'review', progress: '8/8', unread: 2 },
+    { id: 'review', title: '待验收', bucket: 'review', progress: '8/8', unread: 0 }])
+  expect(view.unreadWillDrop).toBe(2)
+  // The queue and the idle tickets close together as dropped, and nothing of any other group is in that list.
+  const others = batchCloseView(host([...running, ticket('queue2', { title: '排队 2' })]), ['queued', 'idle'])
+  expect(others).toEqual({ outcome: 'dropped', unreadWillDrop: 0, tickets: [{ id: 'queue', title: '排队中', bucket: 'queued', unread: 0 },
+    { id: 'queue2', title: '排队 2', bucket: 'queued', unread: 0 }, { id: 'idle', title: '等待触发', bucket: 'idle', unread: 0 }] })
+  expect(batchCloseView(host([]), ['review'])).toEqual({ outcome: 'completed', tickets: [], unreadWillDrop: 0 })
+  // The groups a batch takes, and the outcome of each; the failed, the questions, and the work that runs are not among them.
+  expect(BATCH_OUTCOME).toEqual({ review: 'completed', queued: 'dropped', idle: 'dropped' })
 })
 
 it('carries what a worker\'s Session says beyond the ticket: that it waits for the operator inside its turn', () => {

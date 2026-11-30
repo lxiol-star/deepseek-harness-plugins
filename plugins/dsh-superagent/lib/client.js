@@ -1790,6 +1790,30 @@ window.__ModuleLoader__.load({
 			"dock.unknown": ["读不到输入框当前的内容，为免覆盖你正在写的话，这次没有发送；请直接在输入框里提问。", "The composer could not be read, so nothing was sent in case it holds your draft; ask in the composer instead."],
 			"dock.changed": ["输入框刚刚变化，请再点一次提问。", "The composer just changed; press Ask again."],
 			"dock.asked": ["已提交给主会话，回答会出现在它的对话里。", "Submitted to the main Session; its answer appears in the conversation."],
+			"dock.closeAllReview": ["全部标记完成", "Mark all completed"],
+			"dock.closeAllOther": ["全部关闭（无需处理）", "Close all (nothing to do)"],
+			"dock.closeTicket": ["关闭「{title}」", "Close “{title}”"],
+			"dock.closeTitle": ["关闭工单", "Close ticket"],
+			"dock.closeOneLead": ["「{title}」将结束，记录保留在历史里。", "“{title}” ends and its record stays in the history."],
+			"dock.closeBatchLead": ["将关闭 {count} 张工单，记录保留在历史里。", "{count} tickets end and their records stay in the history."],
+			"dock.closeOutcome": ["结束方式", "Outcome"],
+			"dock.closeHint.completed": ["工作已做完，你验收通过。", "The work is done and you accept it."],
+			"dock.closeHint.dropped": ["没有可做的了，比如问题自己解决了。", "Nothing is left to do, such as a request that answered itself."],
+			"dock.closeHint.stopped": ["你叫停这项工作。", "You call the work off."],
+			"dock.closeReason": ["原因（可选）", "Reason (optional)"],
+			"dock.closeUnreadHint": ["worker 还没读到的消息会被丢弃。", "Messages its worker has not read yet are dropped."],
+			"dock.closeUnreadMany": ["其中 {count} 条未读消息会被丢弃。", "{count} unread messages will be dropped."],
+			"dock.closeUnreadNone": ["没有未读消息会被丢弃。", "No unread messages will be dropped."],
+			"dock.closeUnread": ["{count} 条未读", "{count} unread"],
+			"dock.closePreviewing": ["正在预览…", "Previewing…"],
+			"dock.closeBusy": ["正在关闭…", "Closing…"],
+			"dock.closeConfirm": ["确认关闭", "Close them"],
+			"dock.closedOne": ["已关闭「{title}」", "Closed “{title}”"],
+			"dock.closedAlready": ["「{title}」此前已经结束，这次没有改动", "“{title}” had ended before; nothing changed"],
+			"dock.closedUnread": ["，丢弃 {count} 条未读消息", "; {count} unread messages dropped"],
+			"dock.closedBatch": ["已关闭 {count} 张工单", "Closed {count} tickets"],
+			"dock.closedSkipped": ["，另有 {count} 张已结束或换了分组、未动", "; {count} more left alone as ended or moved to another group"],
+			"dock.closeEmpty": ["这一组没有可关闭的工单。", "This group has no tickets to close."],
 			"canvas.title": ["Superagent 画布", "Superagent canvas"],
 			"canvas.lane.master": ["主会话", "Main Session"],
 			"canvas.lane.tasks": ["任务", "Tasks"],
@@ -7119,8 +7143,13 @@ window.__ModuleLoader__.load({
 		* what a worker asks, what a worker left for review, what runs, and the rest folded until opened — each group headed by its name
 		* and its number, their number in a collapsed pill, and a question box for the one the operator ticks. It reads `GET tasks` and
 		* writes nothing of its own: a question goes into the composer and is sent the way the Send button sends it, so the main Session
-		* answers it as a turn of the operator. A ticket left for review opens its worker's Session to read the report first; whether
-		* to accept or close it is decided there, not from the dock.
+		* answers it as a turn of the operator. A ticket left for review opens its worker's Session to read the report first, and that is
+		* the one action of its card beside closing it.
+		*
+		* Closing is the dock's one write. A card's `⋯` ends that ticket as the operator picks — completed, dropped, or stopped — after a
+		* dialog says what will happen. A whole group closes at once only where one outcome fits every ticket of it: the review group
+		* marks all completed, and the others close as dropped. The host previews what that would do, ticket by ticket with the unread
+		* messages each end lets go, and the operator confirms that list: a token carries it, so what closes is what was shown.
 		*/
 		/** What stands in for the slot's input hook where there is none: it reads nothing, and is called as often as the real one. */
 		const NO_INPUT_HOOK = (_select) => void 0;
@@ -7245,18 +7274,50 @@ window.__ModuleLoader__.load({
 		const started = (task) => task.startedAt ?? task.createdAt;
 		/** Whether a ticket has a worker whose state is worth naming: one that was assigned, and is not waiting for a slot. */
 		const hasWorker = (task) => task.stage === "working" && task.action !== "queued";
+		/** The outcomes a person closes a ticket as, in the order the dialog offers them. */
+		const OUTCOMES = [
+			"completed",
+			"dropped",
+			"stopped"
+		];
+		/**
+		* The outcome the dialog offers first for a ticket of the group: work left for review is done, what waits for a slot or for a
+		* Trigger and got neither is dropped, and the rest — work that runs, a question, a failure — is stopped, which is what closing
+		* it is. A person picks another as they like.
+		*/
+		function defaultOutcome(bucket) {
+			return bucket === "review" ? "completed" : bucket === "queued" || bucket === "idle" ? "dropped" : "stopped";
+		}
+		/**
+		* The groups that close at once, each with the buckets the host is asked to preview for it: the review group marks all
+		* completed, and the others — the queue and the idle tickets together — close as dropped. The failed, the questions, and the
+		* work that runs have no batch, since each of their tickets takes a person's own judgement.
+		*/
+		const BATCH = {
+			review: {
+				key: "dock.closeAllReview",
+				buckets: ["review"]
+			},
+			[OTHER]: {
+				key: "dock.closeAllOther",
+				buckets: ["queued", "idle"]
+			}
+		};
 		/** The dock of the main Session: nothing in any other Session, and nothing while no ticket is open. */
 		function TaskDock({ t, sessionId, input, inputActions, useInput, openSession, openPanel, intervalMs = POLL_MS$1 }) {
 			const copy = (0, react.useRef)(t);
 			copy.current = t;
 			const composerNow = (useInput ?? NO_INPUT_HOOK)((state) => state) ?? input;
-			const { data, error } = usePoll(() => caller(() => messages(copy.current))("GET tasks"), [], intervalMs);
+			const { data, error, reload } = usePoll(() => caller(() => messages(copy.current))("GET tasks"), [], intervalMs);
 			const [collapsed, setCollapsed] = (0, react.useState)(() => readCollapsed());
 			const [folded, setFolded] = (0, react.useState)(() => readFolded() ? [OTHER] : []);
 			const [selected, setSelected] = (0, react.useState)();
 			const [question, setQuestion] = (0, react.useState)("");
 			const [notice, setNotice] = (0, react.useState)();
 			const [tick, setTick] = (0, react.useState)(0);
+			const [closing, setClosing] = (0, react.useState)();
+			const [reason, setReason] = (0, react.useState)("");
+			const [closingBusy, setClosingBusy] = (0, react.useState)(false);
 			(0, react.useEffect)(() => {
 				const timer = setInterval(() => setTick((now) => now + 1), TICK_MS);
 				return () => clearInterval(timer);
@@ -7299,6 +7360,72 @@ window.__ModuleLoader__.load({
 				setQuestion("");
 				setSelected(void 0);
 				setNotice(void 0);
+			};
+			const call = caller(() => messages(copy.current));
+			const cancelClosing = () => {
+				if (!closingBusy) {
+					setClosing(void 0);
+					setReason("");
+				}
+			};
+			/** The first step of a batch: the host says what would end, under a token; nothing closes until the operator confirms that. */
+			const preview = async (group) => {
+				const batch = BATCH[group];
+				if (!batch || closingBusy) return;
+				setClosingBusy(true);
+				try {
+					const preview = await call("POST tickets/close/preview", { body: { buckets: batch.buckets } });
+					if (!preview.tickets.length) setNotice(t("dock.closeEmpty"));
+					else setClosing({
+						kind: "batch",
+						outcome: preview.outcome,
+						token: preview.token,
+						tickets: preview.tickets,
+						unreadWillDrop: preview.unreadWillDrop
+					});
+				} catch (failure) {
+					setNotice(errorText(failure));
+				} finally {
+					setClosingBusy(false);
+				}
+			};
+			const closeOne = async () => {
+				if (closing?.kind !== "one") return;
+				const { task, outcome } = closing;
+				const why = reason.trim();
+				setClosingBusy(true);
+				try {
+					const result = await call("POST tickets/close", { body: {
+						ticket_id: task.id,
+						outcome,
+						...why ? { reason: why } : {}
+					} });
+					setClosing(void 0);
+					setReason("");
+					setNotice(!result.closed ? t("dock.closedAlready", { title: task.title }) : t("dock.closedOne", { title: task.title }) + (result.unreadDropped ? t("dock.closedUnread", { count: String(result.unreadDropped) }) : ""));
+				} catch (failure) {
+					setClosing(void 0);
+					setNotice(errorText(failure));
+				} finally {
+					setClosingBusy(false);
+					reload();
+				}
+			};
+			/** The second step of a batch: the token names the list the operator saw, and only the tickets of it still there end. */
+			const closeBatch = async () => {
+				if (closing?.kind !== "batch") return;
+				setClosingBusy(true);
+				try {
+					const result = await call("POST tickets/close/confirm", { body: { token: closing.token } });
+					setClosing(void 0);
+					setNotice(t("dock.closedBatch", { count: String(result.closed.length) }) + (result.skipped.length ? t("dock.closedSkipped", { count: String(result.skipped.length) }) : ""));
+				} catch (failure) {
+					setClosing(void 0);
+					setNotice(errorText(failure));
+				} finally {
+					setClosingBusy(false);
+					reload();
+				}
 			};
 			const counts = [
 				[shown.running, "dock.running"],
@@ -7343,7 +7470,8 @@ window.__ModuleLoader__.load({
 							}),
 							!picked && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 								className: "dt-dock-hint",
-								children: t("dock.hint")
+								role: notice ? "status" : void 0,
+								children: notice ?? t("dock.hint")
 							}),
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { className: "dt-dock-spacer" }),
 							shown.paused && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Tag, {
@@ -7364,11 +7492,16 @@ window.__ModuleLoader__.load({
 					!collapsed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 						className: "dt-dock-list",
 						children: groups.map((group) => {
-							const name = t(groupKey(group.group)), open = !group.folded;
-							return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", {
+							const name = t(groupKey(group.group)), open = !group.folded, batch = BATCH[group.group];
+							return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 								className: "dt-dock-group",
-								style: { gridColumn: "1 / -1" },
-								children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+								style: {
+									gridColumn: "1 / -1",
+									display: "flex",
+									alignItems: "center",
+									justifyContent: "space-between"
+								},
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
 									type: "button",
 									className: "dt-dock-toggle",
 									"data-group": group.group,
@@ -7384,13 +7517,24 @@ window.__ModuleLoader__.load({
 										group.total,
 										")"
 									] })]
-								})
+								}), batch && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+									variant: "ghost",
+									size: "sm",
+									className: "dt-dock-batch",
+									"data-group": group.group,
+									disabled: closingBusy,
+									onClick: () => {
+										preview(group.group);
+									},
+									children: t(closingBusy && !closing ? "dock.closePreviewing" : batch.key)
+								})]
 							}), group.tasks.map((task) => {
 								const mark = ticketMark(t, task), on = task.id === selected, progress = taskProgress(t, task), start = started(task);
 								const report = task.bucket === "review" && !!task.sessionId;
 								const openWorker = () => {
 									openSession(task.sessionId).catch((failure) => setNotice(errorText(failure)));
 								};
+								const closeLabel = t("dock.closeTicket", { title: task.title });
 								return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 									className: "dt-dock-card",
 									"data-bucket": task.bucket,
@@ -7429,6 +7573,24 @@ window.__ModuleLoader__.load({
 													size: "sm",
 													onClick: openWorker,
 													children: t("dock.viewReport")
+												}),
+												/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+													variant: "ghost",
+													size: "sm",
+													className: "dt-dock-more",
+													"aria-label": closeLabel,
+													"aria-haspopup": "dialog",
+													title: closeLabel,
+													onClick: () => {
+														setReason("");
+														setNotice(void 0);
+														setClosing({
+															kind: "one",
+															task,
+															outcome: defaultOutcome(task.bucket)
+														});
+													},
+													children: "⋯"
 												})
 											]
 										}),
@@ -7512,6 +7674,122 @@ window.__ModuleLoader__.load({
 								children: notice
 							})
 						]
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Modal, {
+						open: closing?.kind === "one",
+						onClose: cancelClosing,
+						title: t("dock.closeTitle"),
+						closeLabel: t("close"),
+						description: closing?.kind === "one" ? t("dock.closeOneLead", { title: closing.task.title }) : void 0,
+						footer: closing?.kind === "one" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+							variant: "ghost",
+							onClick: cancelClosing,
+							children: t("cancel")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+							variant: "primary",
+							disabled: closingBusy,
+							onClick: () => {
+								closeOne();
+							},
+							children: t(closingBusy ? "dock.closeBusy" : "dock.closeConfirm")
+						})] }),
+						children: closing?.kind === "one" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SegmentedControl, {
+								label: t("dock.closeOutcome"),
+								value: closing.outcome,
+								onChange: (outcome) => setClosing({
+									...closing,
+									outcome
+								}),
+								options: OUTCOMES.map((value) => ({
+									value,
+									label: t(`outcome.${value}`),
+									title: t(`dock.closeHint.${value}`)
+								}))
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								className: "dt-hint",
+								children: t(`dock.closeHint.${closing.outcome}`)
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Input, {
+								"aria-label": t("dock.closeReason"),
+								placeholder: t("dock.closeReason"),
+								value: reason,
+								maxLength: 200,
+								onChange: (event) => setReason(event.target.value)
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								className: "dt-dock-notice",
+								children: t("dock.closeUnreadHint")
+							})
+						] })
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Modal, {
+						open: closing?.kind === "batch",
+						onClose: cancelClosing,
+						title: t("dock.closeTitle"),
+						closeLabel: t("close"),
+						description: closing?.kind === "batch" ? t("dock.closeBatchLead", { count: String(closing.tickets.length) }) : void 0,
+						footer: closing?.kind === "batch" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+							variant: "ghost",
+							onClick: cancelClosing,
+							children: t("cancel")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+							variant: "primary",
+							disabled: closingBusy,
+							onClick: () => {
+								closeBatch();
+							},
+							children: t(closingBusy ? "dock.closeBusy" : "dock.closeConfirm")
+						})] }),
+						children: closing?.kind === "batch" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(KeyValues, { rows: [[t("dock.closeOutcome"), t(`outcome.${closing.outcome}`)]] }),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+								className: "dt-dock-close-list",
+								style: {
+									margin: 0,
+									padding: 0,
+									listStyle: "none",
+									display: "grid",
+									gap: 6
+								},
+								children: closing.tickets.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+									"data-ticket": item.id,
+									style: {
+										display: "flex",
+										alignItems: "center",
+										gap: 6,
+										minWidth: 0
+									},
+									children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+											title: item.title,
+											style: {
+												flex: 1,
+												minWidth: 0,
+												overflow: "hidden",
+												textOverflow: "ellipsis",
+												whiteSpace: "nowrap"
+											},
+											children: item.title
+										}),
+										item.progress && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Tag, {
+											tone: "quiet",
+											children: item.progress
+										}),
+										item.unread > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Tag, {
+											tone: "warning",
+											children: t("dock.closeUnread", { count: String(item.unread) })
+										})
+									]
+								}, item.id))
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								className: closing.unreadWillDrop ? "dt-dock-notice" : "dt-hint",
+								role: closing.unreadWillDrop ? "alert" : void 0,
+								children: t(closing.unreadWillDrop ? "dock.closeUnreadMany" : "dock.closeUnreadNone", { count: String(closing.unreadWillDrop) })
+							})
+						] })
 					})
 				]
 			});

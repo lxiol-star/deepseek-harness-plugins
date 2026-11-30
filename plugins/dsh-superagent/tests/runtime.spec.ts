@@ -49,9 +49,11 @@ let guards: Map<string, Guard>
 let restricts: Map<string, unknown[]>
 type HttpHandler = (req: unknown, res: unknown) => Promise<void>
 let http: HttpHandler
-async function api(method: string, path: string): Promise<{ status: number; body: unknown }> {
+async function api(method: string, path: string, body?: unknown): Promise<{ status: number; body: unknown }> {
   let status = 0, text = ''
-  const req = { method, url: `/orchestrator/api/${path}`, headers: { host: '127.0.0.1:3082', 'x-orchestrator-request': '1' } }
+  // As the panel sends it: a JSON body, when there is one, read by the route as the request's chunks.
+  const req = { method, url: `/orchestrator/api/${path}`, headers: { host: '127.0.0.1:3082', 'x-orchestrator-request': '1' },
+    async *[Symbol.asyncIterator]() { if (body !== undefined) yield Buffer.from(JSON.stringify(body)) } }
   await http(req, { writeHead: (code: number) => { status = code }, end: (data: string) => { text = data } })
   return { status, body: JSON.parse(text) }
 }
@@ -126,13 +128,29 @@ async function route(item: Record<string, unknown>): Promise<Record<string, unkn
   if (results[0]!.refused) throw new Error(String(results[0]!.refused))
   return results[0]!
 }
-async function acceptedTicket(trigger = feishu('1', '@bot 修一下回归')) {
+async function acceptedTicket(trigger = feishu('1', '@bot 修一下回归'), name = worktreeName) {
   await receive(trigger)
   expect(relays(runtime.masterId).some(item => item.trigger_id === trigger.id)).toBe(true)
   const result = await route({ kind: 'accept', trigger_id: trigger.id, title: '修复回归',
-    worktree_name: worktreeName, acknowledgement: '收到，修复回归。' })
+    worktree_name: name, acknowledgement: '收到，修复回归。' })
   const ticket = runtime.store.tickets.get((result.ticket as { ticket_id: string }).ticket_id)!
   return { trigger, ticket, sessionId: `worker-${ticket.id}` }
+}
+/**
+ * A ticket whose worker reported ready and now waits for a person's review: it follows a pull request, so the report did not end
+ * it. A message its worker has not read can be put on it, as one that arrived while it wrote the report would be.
+ */
+async function readyTicket(id: string, text = `@bot 修一下 ${id}`, unread?: string) {
+  const opened = await acceptedTicket(feishu(id, text), `fix-${id}`)
+  await runTool(opened.sessionId, 'orchestrator_report', { state: 'progress', summary: 'pr open', pr_number: Number(id), human_action: null })
+  await runTool(opened.sessionId, 'orchestrator_report', { state: 'ready', summary: 'reviewed' })
+  const stored = runtime.store.tickets.get(opened.ticket.id)!
+  expect(stored.ended).toBeUndefined()
+  if (unread) {
+    runtime.store.tickets.save({ ...stored, inputs: [...stored.inputs, { id: `input:${unread}`, kind: 'text', text: unread, at: new Date().toISOString() }],
+      undelivered: [`input:${unread}`] })
+  }
+  return { ...opened, ticket: runtime.store.tickets.get(opened.ticket.id)! }
 }
 beforeEach(async () => {
   directory = mkdtempSync(join(tmpdir(), 'orchestrator-runtime-'))
@@ -1936,4 +1954,154 @@ it('keeps the Policy the main Session judges by in its prompt, after admission a
   await runtime.settings.save('policy', { ...saved.policy, rules: rules.map(rule => ({ ...rule, enabled: false })) }, runtime.store.blockRevision('policy'), 'panel')
   expect(policy()).toContain('No rule is enabled: a proactive candidate can only be ignored.')
   expect(policy()).toContain('The accept mode and the rules decide proactive candidates only')
+})
+
+describe('closing tickets as completed, one at a time or a group after a preview', () => {
+  type Preview = { token: string; outcome: string; unreadWillDrop: number; tickets: { id: string; title: string; bucket: string; progress?: string; unread: number }[] }
+  const EXPIRED = { status: 400, body: { error: 'This preview expired or was confirmed already. Preview the group again.' } }
+  const taskIds = async () => ((await api('GET', 'tasks')).body as { tasks: { id: string }[] }).tasks.map(task => task.id)
+  const previewOf = async (buckets: string[]) => (await api('POST', 'tickets/close/preview', { buckets })).body as Preview
+
+  it('ends a ticket a person closes as the outcome they name, keeps its record, and leaves it out of the task list', async () => {
+    const { ticket, sessionId } = await readyTicket('60', undefined, 'one more thing')
+    expect(await taskIds()).toEqual([ticket.id])
+    const closed = runtime.engine.closeTicket(ticket.id, 'completed', 'Reviewed the PR')
+    // The end says a person closed it as done, with their reason; the record is not a dismissed one, and the message the worker
+    // never read is let go, as at any end.
+    expect(closed.ended).toEqual({ at: expect.any(String), by: 'human', outcome: 'completed', reason: 'Reviewed the PR' })
+    expect(closed).not.toHaveProperty('dismissed')
+    expect(closed.undelivered).toEqual([])
+    // Its worker reads nothing more of it: its tools are refused for an ended ticket, so nothing it reports now counts.
+    await expect(runTool(sessionId, 'orchestrator_report', { state: 'progress', summary: 'late' })).rejects.toThrow('Ticket ended')
+    // The task list no longer shows it, while the history keeps it among the ended tickets.
+    expect(await taskIds()).toEqual([])
+    const ended = (await api('GET', 'tickets?state=ended')).body as { items: { id: string }[] }
+    expect(ended.items.map(item => item.id)).toContain(ticket.id)
+    // A ticket that ended is left as it ended, whatever outcome a later close names; an unknown one is refused.
+    expect(runtime.engine.closeTicket(ticket.id, 'dropped')).toMatchObject({ ended: { outcome: 'completed', reason: 'Reviewed the PR' } })
+    expect(() => runtime.engine.closeTicket('ticket-none', 'completed')).toThrow('Unknown ticket')
+  })
+
+  it('dismisses a ticket whose worker reported ready as completed, and any other open ticket as stopped', async () => {
+    const ready = await readyTicket('61')
+    // Work that finished and waits for review is not work a person stopped: the audit keeps the outcome it deserves.
+    expect(runtime.engine.dismissTicket(ready.ticket.id)).toMatchObject({ dismissed: true, ended: { by: 'human', outcome: 'completed', reason: 'dismissed' } })
+    const working = await acceptedTicket(feishu('62', '@bot 修另一个'), 'fix-62')
+    expect(runtime.engine.dismissTicket(working.ticket.id)).toMatchObject({ dismissed: true, ended: { by: 'human', outcome: 'stopped', reason: 'dismissed' } })
+  })
+
+  it('closes one ticket over HTTP as the body says, counts what its end let go, and leaves a ticket that ended as it is', async () => {
+    const { ticket } = await readyTicket('63', undefined, 'a note it never read')
+    expect(await api('POST', 'tickets/close', { ticket_id: ticket.id, outcome: 'completed', reason: 'Reviewed' }))
+      .toEqual({ status: 200, body: { closed: true, outcome: 'completed', unreadDropped: 1 } })
+    expect(runtime.store.tickets.get(ticket.id)).toMatchObject({ ended: { by: 'human', outcome: 'completed', reason: 'Reviewed' }, undelivered: [] })
+    expect(await taskIds()).toEqual([])
+    expect(await api('POST', 'tickets/close', { ticket_id: 'ticket-none', outcome: 'dropped' })).toEqual({ status: 404, body: { error: 'Ticket not found' } })
+    // The outcome is one of the three a person may give, and the body carries nothing else.
+    expect((await api('POST', 'tickets/close', { ticket_id: ticket.id, outcome: 'merged' })).status).toBe(400)
+    expect((await api('POST', 'tickets/close', { ticket_id: ticket.id, outcome: 'dropped', dismiss: true })).status).toBe(400)
+    // A ticket that ended already is left as it ended, and the answer says so instead of repeating what was asked.
+    expect(await api('POST', 'tickets/close', { ticket_id: ticket.id, outcome: 'dropped' })).toEqual({ status: 200, body: { closed: false, outcome: 'completed', unreadDropped: 0 } })
+    expect(runtime.store.tickets.get(ticket.id)!.ended).toMatchObject({ outcome: 'completed', reason: 'Reviewed' })
+  })
+
+  it('previews what closing a group would do, ticket by ticket with the unread each end lets go, and confirms exactly that list once', async () => {
+    const first = await readyTicket('64'), second = await readyTicket('65', undefined, 'while it wrote the report')
+    const other = await acceptedTicket(feishu('66', '@bot 修第三个'), 'fix-66')
+    const preview = await api('POST', 'tickets/close/preview', { buckets: ['review'] })
+    expect(preview.status).toBe(200)
+    const { token, ...shown } = preview.body as Preview
+    expect(token).toMatch(/^[0-9a-f]{32}$/)
+    // The list is what the operator reads: the group's tickets in the task list's order, each with what its end lets go.
+    expect(shown).toEqual({ outcome: 'completed', unreadWillDrop: 1, tickets: [
+      { id: second.ticket.id, title: '修复回归', bucket: 'review', unread: 1 }, { id: first.ticket.id, title: '修复回归', bucket: 'review', unread: 0 }] })
+    expect(runtime.store.tickets.get(first.ticket.id)!.ended).toBeUndefined()
+    // The confirm closes that list and nothing else: the ticket at work stays, and the unread message is let go.
+    const confirmed = await api('POST', 'tickets/close/confirm', { token })
+    expect(confirmed).toEqual({ status: 200, body: { outcome: 'completed', closed: [second.ticket.id, first.ticket.id], skipped: [], unreadDropped: 1 } })
+    for (const id of [first.ticket.id, second.ticket.id]) {
+      expect(runtime.store.tickets.get(id)).toMatchObject({ ended: { by: 'human', outcome: 'completed' }, undelivered: [] })
+      expect(runtime.store.tickets.get(id)).not.toHaveProperty('dismissed')
+    }
+    expect(runtime.store.tickets.get(other.ticket.id)!.ended).toBeUndefined()
+    expect(await taskIds()).toEqual([other.ticket.id])
+    // The token confirmed once: it is nobody's now, as is one that was never issued.
+    expect(await api('POST', 'tickets/close/confirm', { token })).toEqual(EXPIRED)
+    expect(await api('POST', 'tickets/close/confirm', { token: 'f'.repeat(32) })).toEqual(EXPIRED)
+    expect(runtime.store.tickets.get(other.ticket.id)!.ended).toBeUndefined()
+  })
+
+  it('lets a preview be confirmed within five minutes and not after', async () => {
+    const { ticket } = await readyTicket('67')
+    const { token } = await previewOf(['review'])
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 60 * 1000 + 1)
+    try { expect(await api('POST', 'tickets/close/confirm', { token })).toEqual(EXPIRED) } finally { clock.mockRestore() }
+    expect(runtime.store.tickets.get(ticket.id)!.ended).toBeUndefined()
+    // A fresh preview of the same group gets its own token, which confirms.
+    const again = await previewOf(['review'])
+    expect(again.token).not.toBe(token)
+    expect((await api('POST', 'tickets/close/confirm', { token: again.token })).status).toBe(200)
+    expect(runtime.store.tickets.get(ticket.id)!.ended?.outcome).toBe('completed')
+  })
+
+  it('confirms only what the preview listed: a ticket that joined the group after it, or one named in the request, stays open', async () => {
+    const seen = await readyTicket('68')
+    const { token } = await previewOf(['review'])
+    const late = await readyTicket('69')
+    // The confirm carries the token and nothing else: a ticket named in it is refused, not closed.
+    expect((await api('POST', 'tickets/close/confirm', { token, ticket_ids: [late.ticket.id] })).status).toBe(400)
+    expect(runtime.store.tickets.get(late.ticket.id)!.ended).toBeUndefined()
+    expect((await api('POST', 'tickets/close/confirm', { token })).body)
+      .toEqual({ outcome: 'completed', closed: [seen.ticket.id], skipped: [], unreadDropped: 0 })
+    expect(runtime.store.tickets.get(late.ticket.id)!.ended).toBeUndefined()
+    expect(await taskIds()).toEqual([late.ticket.id])
+  })
+
+  it('leaves a ticket of the preview that ended or left its group before the confirm, and names it', async () => {
+    const first = await readyTicket('70'), second = await readyTicket('71')
+    const { token } = await previewOf(['review'])
+    // One ended on its own, and the other's worker went back to work before the operator confirmed.
+    runtime.engine.closeTicket(first.ticket.id, 'dropped')
+    await runTool(second.sessionId, 'orchestrator_report', { state: 'progress', summary: 'one more thing' })
+    expect(((await api('GET', 'tasks')).body as { tasks: { id: string; bucket: string }[] }).tasks.map(task => [task.id, task.bucket]))
+      .toContainEqual([second.ticket.id, 'running'])
+    expect(await api('POST', 'tickets/close/confirm', { token })).toEqual({ status: 200, body: { outcome: 'completed', closed: [], skipped: [
+      { id: second.ticket.id, reason: 'moved' }, { id: first.ticket.id, reason: 'ended' }], unreadDropped: 0 } })
+    expect(runtime.store.tickets.get(second.ticket.id)!.ended).toBeUndefined()
+    expect(runtime.store.tickets.get(first.ticket.id)!.ended).toMatchObject({ outcome: 'dropped' })
+  })
+
+  it('refuses to close a group in bulk where each ticket takes its own judgement, and says why', async () => {
+    await readyTicket('72')
+    await acceptedTicket(feishu('73', '@bot 修第三个'), 'fix-73')
+    expect(await api('POST', 'tickets/close/preview', { buckets: ['running'] })).toEqual({ status: 400, body: { error:
+      'The running group is not closed in bulk: each of its tickets takes a person\'s own judgement. Close them one at a time with POST tickets/close.' } })
+    expect(((await api('POST', 'tickets/close/preview', { buckets: ['failed', 'answer'] })).body as { error: string }).error)
+      .toMatch(/^The failed, answer groups are not closed in bulk: each of its tickets takes a person's own judgement\./)
+    // A batch has the one outcome of its group; two groups with two outcomes are two batches.
+    expect(await api('POST', 'tickets/close/preview', { buckets: ['review', 'idle'] })).toEqual({ status: 400,
+      body: { error: 'Close each group on its own: review ends as completed, and queued and idle end as dropped.' } })
+    // A group nobody knows, or none at all, is not a group.
+    expect((await api('POST', 'tickets/close/preview', { buckets: ['later'] })).status).toBe(400)
+    expect((await api('POST', 'tickets/close/preview', { buckets: [] })).status).toBe(400)
+    expect(runtime.store.tickets.open()).toHaveLength(2)
+  })
+
+  it('closes the queue as dropped from a preview, the group the dock shares with the idle tickets', async () => {
+    // Three workers fill the slots, so a fourth ticket waits for one.
+    for (const id of ['80', '81', '82']) await acceptedTicket(feishu(id, `@bot 第 ${id} 个`), `fix-${id}`)
+    const waiting = await acceptedTicket(feishu('83', '@bot 第四个'), 'fix-83')
+    const tasks = (await api('GET', 'tasks')).body as { tasks: { id: string; bucket: string }[]; buckets: Record<string, number> }
+    expect(tasks.tasks.find(task => task.id === waiting.ticket.id)!.bucket).toBe('queued')
+    const preview = await api('POST', 'tickets/close/preview', { buckets: ['queued', 'idle'] })
+    expect(preview.body).toMatchObject({ outcome: 'dropped', unreadWillDrop: 0, tickets: [{ id: waiting.ticket.id, bucket: 'queued', unread: 0 }] })
+    const confirmed = await api('POST', 'tickets/close/confirm', { token: (preview.body as Preview).token })
+    expect(confirmed.body).toEqual({ outcome: 'dropped', closed: [waiting.ticket.id], skipped: [], unreadDropped: 0 })
+    expect(runtime.store.tickets.get(waiting.ticket.id)!.ended).toMatchObject({ by: 'human', outcome: 'dropped' })
+    // The three at work are as they were.
+    const after = (await api('GET', 'tasks')).body as { tasks: { id: string; bucket: string }[]; buckets: Record<string, number> }
+    expect(after.buckets.queued).toBe(0)
+    expect(after.tasks).toHaveLength(3)
+    expect(after.tasks.every(task => task.bucket === 'running')).toBe(true)
+  })
 })

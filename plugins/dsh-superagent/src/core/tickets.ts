@@ -19,6 +19,11 @@ export const automatic = (input: TicketInput | undefined): boolean => input?.kin
 const readBefore = (input: Extract<TicketInput, { kind: 'trigger' }>, until: string): boolean => input.readAt === undefined
   ? (input.deliveredAt && input.deliveredAt > input.at ? input.deliveredAt : input.at) <= until : !!input.readAt && input.readAt < until
 const STATUS_REQUEST = 'Report the current ticket status with orchestrator_report. This is a status-only request: do not resume implementation or perform external actions.'
+/**
+ * What a person closes a ticket as: its work is done (`completed`), nothing is left to do (`dropped`), or they stopped it
+ * (`stopped`). `merged` and `closed` are facts of the Threads a ticket follows (see `Tickets.threadClosed`), not a person's word.
+ */
+export type CloseOutcome = Extract<TicketOutcome, 'completed' | 'dropped' | 'stopped'>
 
 /**
  * Manages each ticket's lifecycle: creates the ticket for an accept decision with its Mandate, Subscriptions, and first
@@ -162,12 +167,29 @@ export class Tickets extends EnginePart {
     return this.require(ticketId)
   }
   /**
-   * A person dismisses a ticket's record: an open ticket is ended as stopped by a person first, then the record is marked so
-   * lists and the panel leave it out. The stored history keeps it for audit.
+   * A person closes a ticket as `outcome`: its work is done, nothing is left to do, or they stopped it; `reason` says why in
+   * words. The record stays in the stored history and in the lists of ended tickets, which is what makes this the way to close
+   * work that finished, where `dismiss` says the record should not have existed. Like any end (see `end`) the ticket lets go of
+   * the messages its worker never received, so a caller shows how many that are before it asks. A ticket that ended already is
+   * left as it ended.
+   * @throws UserError when the ticket is unknown.
+   */
+  close(ticketId: string, outcome: CloseOutcome, reason?: string): Ticket {
+    this.end(ticketId, 'human', outcome, this.now(), reason)
+    return this.require(ticketId)
+  }
+  /**
+   * A person dismisses a ticket's record: an open ticket is ended by a person first, then the record is marked so lists and
+   * the panel leave it out. The stored history keeps it for audit. An open ticket ends as completed when its worker's latest
+   * report is `ready`: work that finished and waits for review is not work a person stopped. Every other open ticket ends as
+   * stopped.
    * @throws UserError when the ticket is unknown.
    */
   dismiss(ticketId: string): Ticket {
-    if (liveTicket(this.require(ticketId))) this.end(ticketId, 'human', 'stopped', this.now(), 'dismissed')
+    const current = this.require(ticketId)
+    if (liveTicket(current)) {
+      this.end(ticketId, 'human', latestReport(current)?.state === 'ready' ? 'completed' : 'stopped', this.now(), 'dismissed')
+    }
     const ticket = this.require(ticketId)
     ticket.dismissed = true
     ticket.updatedAt = this.now()

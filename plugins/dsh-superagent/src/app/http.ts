@@ -2,8 +2,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
-import { THREAD_FILTERS, TICKET_FILTERS, type Api, type ApiResponse, type RouteParams } from './api.ts'
+import { THREAD_FILTERS, TICKET_FILTERS, type Api, type ApiResponse, type CloseBatchResult, type RouteParams } from './api.ts'
 import { sourceSkills } from './context.ts'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { TowerView } from './tower.ts'
@@ -13,7 +14,8 @@ import { policyVersion } from '../policy.ts'
 import { SettingsConflict, type Settings } from './settings.ts'
 import { SetupError, type SetupProblem } from '../setup.ts'
 import { UploadError, UPLOAD_MAX, filesNote, saveUpload, uploadedOnly } from './uploads.ts'
-import { UserError, type EngineForPeople, type Ticket } from '../core/index.ts'
+import { UserError, liveTicket, type EngineForPeople, type Ticket } from '../core/index.ts'
+import type { CloseOutcome } from '../core/tickets.ts'
 import type { Deployment, Machine } from '../deployment.ts'
 import type { DshExecutor } from '../executor/dsh.ts'
 import type { Health } from '../sources/host.ts'
@@ -29,7 +31,7 @@ import { settingsView } from './views/settings.ts'
 import { sourcesStatus, type SetupState } from './views/sources.ts'
 import { decisionList, search, threadDetail, threadList } from './views/threads.ts'
 import { executorLoad, ticketDetail, ticketList } from './views/tickets.ts'
-import { ASK_MAX, operatorQuestion, tasksView } from './views/tasks.ts'
+import { ASK_MAX, BATCH_OUTCOME, TASK_BUCKETS, batchCloseView, operatorQuestion, tasksView, type BatchBucket, type TasksHost } from './views/tasks.ts'
 
 export interface HttpHost {
   readonly store: Store
@@ -154,6 +156,13 @@ const PromptsQuery = z.object({ revision: count.optional(), offset: count.defaul
 const SourceBlock = z.templateLiteral(['source:', z.string().regex(/^[a-z][a-z0-9-]*$/)])
 const SettingsBlockSchema = z.union([z.enum(['policy', 'eval', 'executor']), SourceBlock])
 const SaveRequest = z.object({ value: z.unknown(), revision: z.number().int().nonnegative() })
+/** The outcomes a person closes a ticket as, which the engine knows as `CloseOutcome`. */
+const CLOSE_OUTCOMES = ['completed', 'dropped', 'stopped'] as const satisfies readonly CloseOutcome[]
+const CloseBody = z.object({ ticket_id: z.string().min(1), outcome: z.enum(CLOSE_OUTCOMES), reason: z.string().trim().min(1).max(200).optional() }).strict()
+const ClosePreviewBody = z.object({ buckets: z.array(z.enum(TASK_BUCKETS)).min(1) }).strict()
+const CloseConfirmBody = z.object({ token: z.string().min(1) }).strict()
+/** How long a batch close's preview stays confirmable: the list it showed is the list that closes, and a stale list misleads. */
+const CLOSE_PREVIEW_TTL = 5 * 60 * 1000
 
 /**
  * The tower missions of this workspace, folded into the task list only when a tower actually ran in it. A canvas that cannot read
@@ -169,19 +178,30 @@ async function towerOf(runtime: HttpHost): Promise<{ tower?: TowerView }> {
   }
 }
 
+/** What the task views read from the runtime: the open tickets, the main Session's state, and each managed Session's live state. */
+function taskHost(runtime: HttpHost): TasksHost {
+  return { masterId: runtime.masterId, active: runtime.sessions.active(runtime.masterId), paused: runtime.store.settings().paused,
+    maxWorkers: runtime.store.settings().executor.maxWorkers, openTickets: () => runtime.store.tickets.open(),
+    live: ticket => runtime.executor.running(ticket), waiting: sessionId => runtime.sessions.waiting(sessionId),
+    todos: sessionId => runtime.sessions.todoList(sessionId), tool: sessionId => runtime.sessions.toolNow(sessionId),
+    children: () => runtime.sessions.children(), conversation: () => runtime.sessions.conversation() }
+}
+
 function routes(runtime: HttpHost): Routes {
   const { store } = runtime
   const ticket = (id: string) => { if (!store.tickets.get(id)) throw new RouteError(404, 'Ticket not found'); return id }
   const promptBody = (input: { body: (maxBytes?: number) => Promise<unknown> }) => input.body(4 * runtime.machine.promptMaxChars.get() + 4096)
+  // Each batch close's preview by its token: the tickets it showed, the groups they were in, the outcome, and until when it may be
+  // confirmed. A confirm takes its token, so it confirms once; what expired is forgotten as the next preview or confirm comes.
+  const previews = new Map<string, { outcome: CloseOutcome; buckets: Set<string>; ids: string[]; expires: number }>()
+  const livePreviews = () => {
+    const now = Date.now()
+    for (const [token, preview] of previews) if (preview.expires <= now) previews.delete(token)
+    return previews
+  }
   return {
     'GET state': () => stateView(runtime),
-    'GET tasks': async () => ({ ...tasksView({ masterId: runtime.masterId, active: runtime.sessions.active(runtime.masterId),
-      paused: runtime.store.settings().paused, maxWorkers: runtime.store.settings().executor.maxWorkers,
-      openTickets: () => runtime.store.tickets.open(), live: ticket => runtime.executor.running(ticket),
-      waiting: sessionId => runtime.sessions.waiting(sessionId),
-      todos: sessionId => runtime.sessions.todoList(sessionId), tool: sessionId => runtime.sessions.toolNow(sessionId),
-      children: () => runtime.sessions.children(),
-      conversation: () => runtime.sessions.conversation() }), ...await towerOf(runtime) }),
+    'GET tasks': async () => ({ ...tasksView(taskHost(runtime)), ...await towerOf(runtime) }),
     // The question reaches the main Session as a relay, which is ordered and retried until delivered. A file it attached first
     // went through `POST uploads`: only a path this Host wrote may be named, so a browser cannot point the main Session at a file
     // of its choosing.
@@ -247,6 +267,56 @@ function routes(runtime: HttpHost): Routes {
     'POST tickets/:id/retry': ({ params }) => { const id = ticket(params.id); runtime.engine.retryTicket(id); return { retried: true } },
     'POST tickets/:id/stop': ({ params }) => { const id = ticket(params.id); runtime.engine.stopTicket(id); return { stopped: true } },
     'POST tickets/:id/dismiss': ({ params }) => { const id = ticket(params.id); runtime.engine.dismissTicket(id); return { dismissed: true } },
+    // One ticket, closed as a person says it ended; the record stays. The count is read first because the end clears it. A ticket
+    // that ended already is left as it ended, and the answer says so rather than repeating what was asked.
+    'POST tickets/close': async ({ body }) => {
+      const request = CloseBody.parse(await body())
+      const id = ticket(request.ticket_id)
+      const before = store.tickets.get(id)!
+      const open = liveTicket(before)
+      const unreadDropped = open ? before.undelivered.length : 0
+      const ended = runtime.engine.closeTicket(id, request.outcome, request.reason)
+      if (open) runtime.requestPass()
+      return { closed: open, outcome: ended.ended?.outcome ?? request.outcome, unreadDropped }
+    },
+    // The first step of a batch: say what it would do, and hold that list under a token. Nothing ends here.
+    'POST tickets/close/preview': async ({ body }) => {
+      const { buckets } = ClosePreviewBody.parse(await body())
+      const refused = buckets.filter(bucket => !(bucket in BATCH_OUTCOME))
+      if (refused.length) throw new RouteError(400, `The ${refused.join(', ')} group${refused.length > 1 ? 's are' : ' is'} not closed in bulk: each of its tickets takes a person's own judgement. Close them one at a time with POST tickets/close.`)
+      const taken = [...new Set(buckets)] as BatchBucket[]
+      const outcome = BATCH_OUTCOME[taken[0]!]
+      if (taken.some(bucket => BATCH_OUTCOME[bucket] !== outcome)) {
+        throw new RouteError(400, 'Close each group on its own: review ends as completed, and queued and idle end as dropped.')
+      }
+      const preview = batchCloseView(taskHost(runtime), taken)
+      const token = randomBytes(16).toString('hex')
+      livePreviews().set(token, { outcome, buckets: new Set(taken), ids: preview.tickets.map(item => item.id), expires: Date.now() + CLOSE_PREVIEW_TTL })
+      return { token, ...preview }
+    },
+    // The second step: the token names the list, and only that list closes. A ticket of it that ended or left its group since the
+    // preview is left alone and named, since the person confirmed what the preview showed, not what the list turned into.
+    'POST tickets/close/confirm': async ({ body }) => {
+      const { token } = CloseConfirmBody.parse(await body())
+      const preview = livePreviews().get(token)
+      // Unknown, expired, or confirmed already read the same: once a token is spent it is nobody's.
+      if (!preview) throw new RouteError(400, 'This preview expired or was confirmed already. Preview the group again.')
+      livePreviews().delete(token)
+      const now = new Map(tasksView(taskHost(runtime)).tasks.map(task => [task.id, task.bucket]))
+      const result: CloseBatchResult = { outcome: preview.outcome, closed: [], skipped: [], unreadDropped: 0 }
+      for (const id of preview.ids) {
+        const bucket = now.get(id)
+        if (!bucket) result.skipped.push({ id, reason: 'ended' })
+        else if (!preview.buckets.has(bucket)) result.skipped.push({ id, reason: 'moved' })
+        else {
+          result.unreadDropped += store.tickets.get(id)!.undelivered.length
+          runtime.engine.closeTicket(id, preview.outcome)
+          result.closed.push(id)
+        }
+      }
+      if (result.closed.length) runtime.requestPass()
+      return result
+    },
     'POST executor/pause': async ({ body }) => runtime.settings.pause(z.object({ paused: z.boolean() }).parse(await body()).paused, 'panel'),
     'PUT settings/:block': async ({ params, body }) => {
       const block = SettingsBlockSchema.parse(params.block)

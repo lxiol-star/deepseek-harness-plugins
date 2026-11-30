@@ -8,13 +8,14 @@ import { Assignments, type WorkerReport } from './assignments.ts'
 import { Evals, type Outcome } from './evals.ts'
 import { Intake, type ReceiveResult } from './intake.ts'
 import { Replies, type Reply, type ReplyRequest } from './replies.ts'
-import { Tickets } from './tickets.ts'
+import { Tickets, type CloseOutcome } from './tickets.ts'
 
 export type { EngineOptions } from './part.ts'
 export type { WorkerReport } from './assignments.ts'
 export type { Outcome } from './evals.ts'
 export type { ReceiveResult } from './intake.ts'
 export type { Reply, ReplyRequest } from './replies.ts'
+export type { CloseOutcome } from './tickets.ts'
 
 /**
  * Single transactional entry point for mutating Triggers, Threads, Decisions, Tickets, and Assignments.
@@ -169,8 +170,18 @@ export class Engine {
    */
   stopTicket(ticketId: string, reason?: string): Ticket { return this.repo.atomic(() => this.tickets.stop(ticketId, reason)) }
   /**
-   * A person clears a ticket from the panel: an open one is ended as stopped by a person first, and the record is marked
-   * dismissed so lists leave it out. The stored history keeps it.
+   * A person closes a ticket as its work being done (`completed`), as having nothing left to do (`dropped`), or as stopped by
+   * them (`stopped`), saying why in `reason`: an open ticket ends so, and its record stays in the history and the lists of
+   * ended tickets, where `dismissTicket` hides it. Its worker never receives the messages that waited for it, as at any end.
+   * A ticket that ended already is left as it ended.
+   * @throws UserError when the ticket is unknown.
+   */
+  closeTicket(ticketId: string, outcome: CloseOutcome, reason?: string): Ticket {
+    return this.repo.atomic(() => this.tickets.close(ticketId, outcome, reason))
+  }
+  /**
+   * A person clears a ticket from the panel: an open one is ended by a person first, as completed when its worker reported
+   * ready and as stopped otherwise, and the record is marked dismissed so lists leave it out. The stored history keeps it.
    * @throws UserError when the ticket is unknown.
    */
   dismissTicket(ticketId: string): Ticket { return this.repo.atomic(() => this.tickets.dismiss(ticketId)) }
@@ -276,9 +287,9 @@ export class Engine {
 /** What Sources ask and tell the Engine. */
 export type EngineForSources = Pick<Engine, 'receive' | 'bindThread' | 'threadClosed'>
 /** What the main Session asks of the Engine. */
-export type EngineForMainSession = Pick<Engine, 'candidate' | 'candidateDelivered' | 'decide' | 'attach' | 'reply' | 'requestStatus' | 'note' | 'operatorTask' | 'dismissTicket'>
+export type EngineForMainSession = Pick<Engine, 'candidate' | 'candidateDelivered' | 'decide' | 'attach' | 'reply' | 'requestStatus' | 'note' | 'operatorTask' | 'dismissTicket' | 'closeTicket'>
 /** What people ask of the Engine, through the panel or the main Session. */
-export type EngineForPeople = Pick<Engine, 'stopTicket' | 'retryTicket' | 'reevaluate' | 'unsubscribe' | 'dismiss' | 'dismissTicket'>
+export type EngineForPeople = Pick<Engine, 'stopTicket' | 'retryTicket' | 'reevaluate' | 'unsubscribe' | 'dismiss' | 'dismissTicket' | 'closeTicket'>
 /** What Settings tells the Engine. */
 export type EngineForSettings = Pick<Engine, 'policyChanged'>
 /** What the Executor tells the Engine, and what its workers ask of it. */
