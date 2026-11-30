@@ -1874,6 +1874,8 @@ window.__ModuleLoader__.load({
 			modelInherit: ["继承 DSH 默认值", "Inherit the DSH default"],
 			modelEffortDefault: ["模型默认", "Model default"],
 			modelCatalogError: ["无法加载模型建议，仍可填写已知的服务商和模型：{error}", "Model suggestions are unavailable; known Provider and Model names still work: {error}"],
+			modelOutsideCatalog: ["{value}（不在 DSH 目录中）", "{value} (not in the DSH catalog)"],
+			modelCatalogFailures: ["以下服务商的目录读取失败：{providers}", "Could not read the catalog for: {providers}"],
 			historyIntro: ["每次保存记一条；改变策略版本的保存（接单规则、各来源上的策略、接单模式）通知进行中的工单。", "Each save is one entry; saves that change the Policy version (rules, the Policy on each Source, accept mode) notify open Tickets."],
 			historyItem: ["第 {revision} 次保存 · {source}", "Save {revision} · {source}"],
 			historyPolicyChanged: ["生成策略版本 {version}", "New Policy version {version}"],
@@ -3349,6 +3351,11 @@ window.__ModuleLoader__.load({
 				})]
 			});
 		}
+		/** Providers the Host reports as routable right now, read defensively: a Host older than this field simply omits it. */
+		function readRoutable(catalog) {
+			const listed = catalog?.routableProviders;
+			return Array.isArray(listed) ? listed.filter((id) => typeof id === "string") : [];
+		}
 		function ModelField({ id, value, onChange }) {
 			const { t, call } = usePanel();
 			const [catalog, setCatalog] = (0, react.useState)();
@@ -3372,16 +3379,42 @@ window.__ModuleLoader__.load({
 					...effort ? { reasoningEffort: effort } : {}
 				} : null);
 			};
-			const models = catalog?.groups.find((group) => group.id === current.provider.trim())?.models ?? [];
+			const routable = new Set(readRoutable(catalog));
+			const groups = [...catalog?.groups ?? []].sort((left, right) => Number(routable.has(right.id)) - Number(routable.has(left.id)) || left.id.localeCompare(right.id));
+			const chosen = groups.find((group) => group.id === current.provider.trim());
+			const models = chosen === void 0 ? groups.flatMap((group) => group.models.map((model) => ({
+				...model,
+				group: group.id
+			}))) : chosen.models.map((model) => ({
+				...model,
+				group: chosen.id
+			}));
+			const efforts = models.find((model) => model.id === current.model.trim())?.reasoning?.efforts ?? [];
 			const fallback = catalog?.default;
-			const input = (name, label, placeholder) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
+			const pick = (name, label, empty, options) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Field, {
 				label,
-				children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Input, {
-					list: `${id}-${name}s`,
-					spellCheck: false,
-					placeholder,
+				children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("select", {
+					className: "dt-select",
 					value: current[name],
-					onChange: (event) => set({ [name]: event.target.value })
+					onChange: (event) => set(name === "provider" ? {
+						provider: event.target.value,
+						model: "",
+						effort: ""
+					} : { [name]: event.target.value }),
+					children: [
+						/* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+							value: "",
+							children: empty
+						}),
+						options.map((option) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+							value: option.value,
+							children: option.label
+						}, option.value)),
+						current[name] !== "" && !options.some((option) => option.value === current[name]) ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
+							value: current[name],
+							children: t("modelOutsideCatalog", { value: current[name] })
+						}) : null
+					]
 				})
 			});
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
@@ -3392,34 +3425,26 @@ window.__ModuleLoader__.load({
 						className: "dt-error",
 						children: t("modelCatalogError", { error })
 					}),
+					catalog !== void 0 && catalog.failures.length > 0 ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+						className: "dt-hint",
+						children: t("modelCatalogFailures", { providers: catalog.failures.map((failure) => failure.name).join(t("listSeparator")) })
+					}) : null,
 					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 						className: "dt-grid3",
 						children: [
-							input("provider", t("modelProvider"), t("modelInherit")),
-							input("model", t("modelName"), t("modelInherit")),
-							input("effort", t("modelEffort"), t("modelEffortDefault"))
+							pick("provider", t("modelProvider"), t("modelInherit"), groups.map((group) => ({
+								value: group.id,
+								label: group.name
+							}))),
+							pick("model", t("modelName"), t("modelInherit"), models.map((model) => ({
+								value: model.id,
+								label: chosen === void 0 ? `${model.id} · ${model.group}` : model.name
+							}))),
+							pick("effort", t("modelEffort"), t("modelEffortDefault"), efforts.map((effort) => ({
+								value: effort.id,
+								label: effort.name
+							})))
 						]
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("datalist", {
-						id: `${id}-providers`,
-						children: catalog?.groups.map((group) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-							value: group.id,
-							children: group.name
-						}, group.id))
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("datalist", {
-						id: `${id}-models`,
-						children: models.map((model) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-							value: model.id,
-							children: model.name
-						}, model.id))
-					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)("datalist", {
-						id: `${id}-efforts`,
-						children: (models.find((model) => model.id === current.model.trim())?.reasoning?.efforts ?? []).map((effort) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("option", {
-							value: effort.id,
-							children: effort.name
-						}, effort.id))
 					})
 				]
 			});

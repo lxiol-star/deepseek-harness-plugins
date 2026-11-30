@@ -29,10 +29,10 @@ it('saves the Eval block on the Policy settings and the Executor with its execut
   await click(find(zh['tab.settings'], '.dt-status-head button'))
   await click(zh['mode.auto'])
   await type(field<HTMLInputElement>(zh.evalTimeout), '180')
-  const [provider, model] = all('.dt-model input')
-  await type(provider as HTMLInputElement, 'worker-provider'); await type(model as HTMLInputElement, 'worker-model')
+  const [provider, model] = all('.dt-model select')
+  await type(provider as HTMLSelectElement, 'magpie-anthropic'); await type(model as HTMLSelectElement, 'gw/glm-5.4')
   await click(zh.save)
-  expect(server.settings.eval).toEqual({ mode: 'auto', timeoutSeconds: 180, model: { provider: 'worker-provider', model: 'worker-model' } })
+  expect(server.settings.eval).toEqual({ mode: 'auto', timeoutSeconds: 180, model: { provider: 'magpie-anthropic', model: 'gw/glm-5.4' } })
   await click(find(zh['promptPart.runtime/work'], '.dt-settings-link'))
   await type(field<HTMLInputElement>(zh.maxWorkers), '5')
   // An empty root uses the default directory, which the field names instead of looking set.
@@ -48,16 +48,35 @@ it('saves the Eval block on the Policy settings and the Executor with its execut
   await click('DSH_SUPERAGENT_DIR')
   expect(field<HTMLTextAreaElement>(zh.prepareCommand).value).toBe('git worktree add "$DSH_SUPERAGENT_DIR"')
   await type(field<HTMLInputElement>(zh.blockedCommands), 'gh-personal  gh.other')
-  const [workerProvider, workerModel, effort] = all('.dt-model input')
-  await type(workerProvider as HTMLInputElement, 'worker-provider'); await type(workerModel as HTMLInputElement,
-    'worker-model'); await type(effort as HTMLInputElement, 'high')
-  expect([...document.querySelectorAll('#dt-worker-model-efforts option')].map(option => option.getAttribute('value'))).toEqual(['high'])
+  const [workerProvider, workerModel, effort] = all('.dt-model select')
+  await type(workerProvider as HTMLSelectElement, 'magpie-anthropic'); await type(workerModel as HTMLSelectElement, 'gw/glm-5.4')
+  // The effort list follows the chosen Model, not every Model of the Provider.
+  expect([...effort!.querySelectorAll('option')].map(option => option.getAttribute('value'))).toEqual(['', 'high', 'max'])
+  await type(effort as HTMLSelectElement, 'max')
   await click(zh.save)
   expect(server.settings.executor).toEqual({ maxWorkers: 5, directory: '/srv/work',
-    prepare: 'git worktree add "$DSH_SUPERAGENT_DIR"', blockedCommands: ['gh-personal', 'gh.other'], model: { provider: 'worker-provider',
-      model: 'worker-model', reasoningEffort: 'high' } })
+    prepare: 'git worktree add "$DSH_SUPERAGENT_DIR"', blockedCommands: ['gh-personal', 'gh.other'], model: { provider: 'magpie-anthropic',
+      model: 'gw/glm-5.4', reasoningEffort: 'max' } })
   expect(server.requests.filter(request => request.method === 'PUT').map(request => request.path)).toEqual(['settings/eval',
     'settings/executor'])
+})
+
+it('offers every Provider the Host reports, routable first, and follows the chosen Provider for Model and effort', async () => {
+  await mount()
+  await click(zh['tab.eval'])
+  await click(find(zh['tab.settings'], '.dt-status-head button'))
+  const [provider, model, effort] = all('.dt-model select')
+  // The whole catalog, not the first group: a Host that routes two Providers shows two.
+  expect([...provider!.querySelectorAll('option')].map(option => option.textContent))
+    .toEqual([zh.modelInherit, 'Magpie · Anthropic', 'DeepSeek Account'])
+  await type(provider as HTMLSelectElement, 'magpie-anthropic')
+  expect([...model!.querySelectorAll('option')].map(option => option.getAttribute('value'))).toEqual(['', 'gw/glm-5.4', 'auto/glm-5.3'])
+  await type(model as HTMLSelectElement, 'auto/glm-5.3')
+  expect([...effort!.querySelectorAll('option')].map(option => option.getAttribute('value'))).toEqual(['', 'low'])
+  // A Model id belongs to its Provider, so switching Provider drops the Model instead of carrying a stale one across.
+  await type(provider as HTMLSelectElement, 'deepseek-account')
+  expect(model!.value).toBe('')
+  expect([...model!.querySelectorAll('option')].map(option => option.getAttribute('value'))).toEqual(['', 'deepseek-flash'])
 })
 
 it('loads configuration history on demand with localized changes, Source field labels and notified Tickets', async () => {

@@ -68,6 +68,11 @@ function SwitchRow({ label, hint, checked,
       label={label} />
   </div>
 }
+/** Providers the Host reports as routable right now, read defensively: a Host older than this field simply omits it. */
+function readRoutable(catalog: ApiResponse<'GET models'> | undefined): string[] {
+  const listed = (catalog as { routableProviders?: unknown } | undefined)?.routableProviders
+  return Array.isArray(listed) ? listed.filter((id): id is string => typeof id === 'string') : []
+}
 type RoleModel = Settings['eval']['model']
 export function ModelField({ id, value, onChange }: { id: string; value: RoleModel; onChange: (next: RoleModel) => void }) {
   const { t, call } = usePanel()
@@ -79,27 +84,43 @@ export function ModelField({ id, value, onChange }: { id: string; value: RoleMod
     const { provider, model, effort } = { ...current, ...next }
     onChange(provider.trim() || model.trim() || effort.trim() ? { provider, model, ...effort ? { reasoningEffort: effort } : {} } : null)
   }
-  const models = catalog?.groups.find(group => group.id === current.provider.trim())?.models ?? []
+  // Every Provider the Host's own catalog reports, not a list of this plugin's: the panel shows what DSH can route. Providers
+  // DSH can route today come first, then the rest by name, so the ones that work are the ones the operator sees first.
+  const routable = new Set(readRoutable(catalog))
+  const groups = [...catalog?.groups ?? []].sort((left, right) => Number(routable.has(right.id)) - Number(routable.has(left.id))
+    || left.id.localeCompare(right.id))
+  const chosen = groups.find(group => group.id === current.provider.trim())
+  // A Model id only means something inside its Provider, so an empty Provider lists every Model and the choice sets both.
+  const models = chosen === undefined ? groups.flatMap(group => group.models.map(model => ({ ...model, group: group.id })))
+    : chosen.models.map(model => ({ ...model, group: chosen.id }))
+  const efforts = models.find(model => model.id === current.model.trim())?.reasoning?.efforts ?? []
   const fallback = catalog?.default
-  const input = (name: keyof typeof current, label: string, placeholder: string) => <Field label={label}>
-    <Input list={`${id}-${name}s`} spellCheck={false} placeholder={placeholder} value={current[name]}
-      onChange={event => set({ [name]: event.target.value })} />
-  </Field>
+  // A value the catalog does not know is still a value the operator may have saved before this list existed: it stays selectable
+  // and labelled, instead of being silently replaced by the first option the way a bare <select> would.
+  const pick = (name: keyof typeof current, label: string, empty: string, options: { value: string; label: string }[]) =>
+    <Field label={label}>
+      <select className="dt-select" value={current[name]} onChange={event => set(name === 'provider'
+        ? { provider: event.target.value, model: '', effort: '' } : { [name]: event.target.value })}>
+        <option value="">{empty}</option>
+        {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+        {current[name] !== '' && !options.some(option => option.value === current[name])
+          ? <option value={current[name]}>{t('modelOutsideCatalog', { value: current[name] })}</option> : null}
+      </select>
+    </Field>
   return <div className="dt-model">
     <Hint>{fallback ? t('defaultModel', { model: `${fallback.provider} / ${fallback.model}${fallback.reasoningEffort
       ? ` · ${fallback.reasoningEffort}` : ''}` }) : t('defaultModelUnavailable')}</Hint>
     {error && <p className="dt-error">{t('modelCatalogError', { error })}</p>}
+    {catalog !== undefined && catalog.failures.length > 0
+      ? <p className="dt-hint">{t('modelCatalogFailures', { providers: catalog.failures.map(failure => failure.name)
+        .join(t('listSeparator')) })}</p> : null}
     <div className="dt-grid3">
-      {input('provider', t('modelProvider'), t('modelInherit'))}{input('model', t('modelName'), t('modelInherit'))}{input('effort',
-        t('modelEffort'), t('modelEffortDefault'))}
+      {pick('provider', t('modelProvider'), t('modelInherit'), groups.map(group => ({ value: group.id, label: group.name })))}
+      {pick('model', t('modelName'), t('modelInherit'), models.map(model => ({ value: model.id,
+        label: chosen === undefined ? `${model.id} · ${model.group}` : model.name })))}
+      {pick('effort', t('modelEffort'), t('modelEffortDefault'), efforts.map(effort => ({ value: effort.id,
+        label: effort.name })))}
     </div>
-    <datalist id={`${id}-providers`}>{catalog?.groups.map(group => <option key={group.id}
-      value={group.id}>{group.name}</option>)}</datalist>
-    <datalist id={`${id}-models`}>{models.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}</datalist>
-    <datalist id={`${id}-efforts`}>
-      {(models.find(model => model.id === current.model.trim())?.reasoning?.efforts ?? []).map(effort => <option key={effort.id}
-        value={effort.id}>{effort.name}</option>)}
-    </datalist>
   </div>
 }
 

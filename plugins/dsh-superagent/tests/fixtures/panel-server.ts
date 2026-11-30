@@ -439,9 +439,12 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
   'GET policy/history': { answer: () => server.history },
   'POST policy-sync/:id': { answer: ({ params }) => ({ policy: server.settings.policy.sources[params.id] }) },
   'POST setup/check': { answer: () => ({ restarting: true }) },
-  'GET models': { answer: () => ({ default: { provider: 'host', model: 'default' }, routableProviders: [], failures: [],
-    groups: [{ id: 'worker-provider', name: 'Worker provider', models: [{ id: 'worker-model', name: 'Worker model',
-      reasoning: { efforts: [{ id: 'high', name: 'High' }] } }] }] }) },
+  // Two Providers, as a real Host reports them: the panel has to show every one, not just the first.
+  'GET models': { answer: () => ({ default: { provider: 'host', model: 'default' }, routableProviders: ['magpie-anthropic'], failures: [],
+    groups: [{ id: 'deepseek-account', name: 'DeepSeek Account', models: [{ id: 'deepseek-flash', name: 'DeepSeek Flash',
+      reasoning: { efforts: [{ id: 'high', name: 'High' }] } }] }, { id: 'magpie-anthropic', name: 'Magpie · Anthropic', models: [
+      { id: 'gw/glm-5.4', name: 'GLM-5.4 · gw', reasoning: { efforts: [{ id: 'high', name: 'High' }, { id: 'max', name: 'Max' }] } },
+      { id: 'auto/glm-5.3', name: 'GLM-5.3 · routing group', reasoning: { efforts: [{ id: 'low', name: 'Low' }] } }] }] }) },
   'GET prompts': { query: ['revision', 'offset'], answer: () => server.prompts },
   'PUT prompts': { body: true, answer: ({ body }) => {
     const { revision } = server.prompts
