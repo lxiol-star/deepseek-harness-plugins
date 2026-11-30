@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { THREAD_FILTERS, TICKET_FILTERS, type Api, type ApiResponse, type RouteParams } from './api.ts'
 import { sourceSkills } from './context.ts'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { TowerView } from './tower.ts'
 import { PromptConflict, SKILL_NAME, SKILL_PREFIX, TEAM_SECTIONS, builtInBase, builtInParts, defaultPrompts, savePrompts, type Prompts }
   from './prompts.ts'
 import { policyVersion } from '../policy.ts'
@@ -56,6 +57,8 @@ export interface HttpHost {
   checkSetup(): void
   requestPass(): void
   models(): Promise<ModelCatalog>
+  /** The workspace's tower missions, or undefined when no tower ran in it. */
+  tower(): Promise<TowerView | undefined>
 }
 /**
  * Represents a client-facing 400 or 404 error raised during management route parsing or lookup.
@@ -152,19 +155,33 @@ const SourceBlock = z.templateLiteral(['source:', z.string().regex(/^[a-z][a-z0-
 const SettingsBlockSchema = z.union([z.enum(['policy', 'eval', 'executor']), SourceBlock])
 const SaveRequest = z.object({ value: z.unknown(), revision: z.number().int().nonnegative() })
 
+/**
+ * The tower missions of this workspace, folded into the task list only when a tower actually ran in it. A canvas that cannot read
+ * a tower's plan still has to draw the tickets, so a Host without this reader — or a state file that fails mid-read — costs the
+ * missions and nothing else.
+ */
+async function towerOf(runtime: HttpHost): Promise<{ tower?: TowerView }> {
+  try {
+    const tower = await runtime.tower?.()
+    return tower === undefined ? {} : { tower }
+  } catch {
+    return {}
+  }
+}
+
 function routes(runtime: HttpHost): Routes {
   const { store } = runtime
   const ticket = (id: string) => { if (!store.tickets.get(id)) throw new RouteError(404, 'Ticket not found'); return id }
   const promptBody = (input: { body: (maxBytes?: number) => Promise<unknown> }) => input.body(4 * runtime.machine.promptMaxChars.get() + 4096)
   return {
     'GET state': () => stateView(runtime),
-    'GET tasks': () => tasksView({ masterId: runtime.masterId, active: runtime.sessions.active(runtime.masterId),
+    'GET tasks': async () => ({ ...tasksView({ masterId: runtime.masterId, active: runtime.sessions.active(runtime.masterId),
       paused: runtime.store.settings().paused, maxWorkers: runtime.store.settings().executor.maxWorkers,
       openTickets: () => runtime.store.tickets.open(), live: ticket => runtime.executor.running(ticket),
       waiting: sessionId => runtime.sessions.waiting(sessionId),
       todos: sessionId => runtime.sessions.todoList(sessionId), tool: sessionId => runtime.sessions.toolNow(sessionId),
       children: () => runtime.sessions.children(),
-      conversation: () => runtime.sessions.conversation() }),
+      conversation: () => runtime.sessions.conversation() }), ...await towerOf(runtime) }),
     // The question reaches the main Session as a relay, which is ordered and retried until delivered. A file it attached first
     // went through `POST uploads`: only a path this Host wrote may be named, so a browser cannot point the main Session at a file
     // of its choosing.

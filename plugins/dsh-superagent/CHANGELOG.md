@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.22 — 2026-11-30
+
+主会话开的 tower 子任务在画布上看不出来——现在能看了。
+
+- **读 tower 自己的计划**：`src/app/tower.ts` 读工作区里的 `.tower/comms/state.json`（相对主会话的 `cwd`），把 `missions` 映射成画布卡片所需的数据：标题、状态、类型、分支、负责人、清单完成度 `done/total`、阻塞数，并用 `roster` 把 mission 关联到它的 worker 会话。
+- **接进 `GET tasks`**：多一个可选字段 `tower: { workspace, missions[] }`。读不到（没装 tower、没跑过、文件损坏、没有 cwd）就是**没有这个字段**，工单列表照常返回——画布不会因为 tower 而 500。
+- **画布新增「Tower 任务」分组**：每张卡显示 mission 标题、状态、`清单 x/y`、分支/负责人、阻塞数；有关联会话的给「打开会话」按钮；阻塞的任务红点、在跑的转圈、完成/合并的实心点。
+- 单测：`tests/tower.spec.ts`（4 条：进度与会话关联、无 worker 的 mission 仍显示、非 tower 文件/坏 JSON/无 cwd 都读成 undefined、路径与 workspace）；`tasks.spec` 加"路由合并 tower + 读失败不影响工单"；`canvas.spec` 加渲染断言。**变异验证**：让"还没有 worker 的 mission"被过滤掉，3 条用例必红，恢复后全绿。
+
 ## 0.2.21 — 2026-11-30
 
 执行器模型的服务商下拉里只剩 `deepseek-account` 的问题。

@@ -551,6 +551,27 @@ const segments = (d: string): { x1: number; y1: number; x2: number; y2: number }
   return out
 }
 
+it('shows the tower missions a workspace runs, with their progress and the Session that runs each', async () => {
+  server.tasks = snapshot([task('a')], { tower: { workspace: '/workspace', missions: [
+    { id: 'M1', title: 'fix the parser', status: 'active', kind: 'build', branch: 'feat/parser', owner: 'agent-1',
+      sessionId: 'session-m1', live: true, tasks: { done: 1, total: 3 }, blockers: 0 },
+    { id: 'M2', title: 'survey the router', status: 'blocked', kind: 'survey', branch: 'feat/router', live: false,
+      tasks: { done: 0, total: 2 }, blockers: 2 },
+  ] } })
+  await mount({ intervalMs: 40 })
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 120)) })
+  const cards = all('[data-kind="tower"]')
+  expect(cards).toHaveLength(2)
+  // The plan is on the card, not only the fact that some child Session exists.
+  expect(cards[0]!.textContent).toContain('fix the parser')
+  expect(cards[0]!.textContent).toContain('清单 1/3')
+  expect(cards[0]!.textContent).toContain('分支 feat/parser')
+  // A blocked mission says so, and one nobody spawned yet offers no Session to open.
+  expect(cards[1]!.textContent).toContain('阻塞 2')
+  expect(cards[1]!.querySelector('button')).toBeNull()
+  expect(cards[0]!.querySelector('button')).not.toBeNull()
+})
+
 it('never runs a link through a card, in the layout the operator actually had', () => {
   const card: Record<string, { x: number; y: number; w: number; h: number }> = { master: { x: 0, y: 60, w: 360, h: 240 },
     composer: { x: 0, y: 360, w: 360, h: 200 } }

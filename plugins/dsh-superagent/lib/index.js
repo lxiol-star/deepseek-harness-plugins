@@ -10,7 +10,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import { lockSync } from "proper-lockfile";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { mkdir, readdir, rm, rmdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { MessageId, ReasoningEffortId, freezeMessage } from "@deepseek-ai/dsh-llm";
@@ -4393,8 +4393,8 @@ const main = ({ host, ticketId }) => {
 	if (ticketId || !("settings" in host)) throw new Error("This resource belongs to the main Session");
 	return host;
 };
-const text$1 = ({ resource, offset, limit }, body) => textPage(resource, body, offset, limit ?? 4e3);
-function list({ offset, limit }, fetch) {
+const text$2 = ({ resource, offset, limit }, body) => textPage(resource, body, offset, limit ?? 4e3);
+function list$1({ offset, limit }, fetch) {
 	const size = Math.min(limit ?? 20, 50);
 	const items = fetch(offset, size + 1);
 	return {
@@ -4417,7 +4417,7 @@ async function sourcePage(read, source, fetch) {
 	const body = offset === 0 ? JSON.stringify(await fetch()) : host.pages.get(`${sessionId}:${resource}`);
 	if (body === void 0) throw new Error(`Read this ${source === "feishu" ? "Feishu" : "GitHub"} resource from offset 0 first`);
 	if (offset === 0) host.pages.set(`${sessionId}:${resource}`, body);
-	return text$1(read, body);
+	return text$2(read, body);
 }
 const triggerLine = (trigger) => ({
 	trigger_id: trigger.id,
@@ -4438,16 +4438,16 @@ const ROUTES = [
 			...ticketCard(ticket),
 			...host.sessions.modelRetry(runningAssignment(ticket) && workerSessionId(ticket.id))
 		});
-		return list(read, (offset, count) => tickets.slice(offset, offset + count).map(card));
+		return list$1(read, (offset, count) => tickets.slice(offset, offset + count).map(card));
 	}],
 	["triggers", (read) => {
 		const { store } = main(read);
-		return list(read, (offset, count) => store.read.recentTriggers(offset, count).map((item) => triggerCard(item, store.triggers.disposition(item.id))));
+		return list$1(read, (offset, count) => store.read.recentTriggers(offset, count).map((item) => triggerCard(item, store.triggers.disposition(item.id))));
 	}],
 	["threads", (read) => {
 		const { store } = main(read);
 		const threads = store.read.subscribedThreads().sort((a, b) => (b.lastAt ?? b.createdAt).localeCompare(a.lastAt ?? a.createdAt));
-		return list(read, (offset, count) => threads.slice(offset, offset + count).map((thread) => threadCard(thread, threadTitle(store, thread))));
+		return list$1(read, (offset, count) => threads.slice(offset, offset + count).map((thread) => threadCard(thread, threadTitle(store, thread))));
 	}],
 	["thread/", (read) => {
 		const { host, rest, ticketId } = read;
@@ -4456,7 +4456,7 @@ const ROUTES = [
 		if (!thread || ticketId && !(thread.subscriptions.includes(ticketId) || ticket?.follows?.some((follow) => follow.thread === rest))) throw new Error("Unknown or inaccessible thread");
 		const { store } = host;
 		const { read: _read, tickets: ids, ...card } = threadCard(thread, threadTitle(store, thread));
-		const page = list(read, (offset, count) => store.read.threadPage(thread.key, offset, count).map(triggerLine));
+		const page = list$1(read, (offset, count) => store.read.threadPage(thread.key, offset, count).map(triggerLine));
 		if (ticketId) return {
 			...card,
 			...page
@@ -4473,14 +4473,14 @@ const ROUTES = [
 			...page
 		};
 	}],
-	["decisions", (read) => list(read, (offset, count) => main(read).store.read.recentDecisions(offset, count).map(decisionCard))],
+	["decisions", (read) => list$1(read, (offset, count) => main(read).store.read.recentDecisions(offset, count).map(decisionCard))],
 	["decision/", (read) => {
 		const decision = main(read).store.decisions.get(read.rest);
 		if (!decision) throw new Error("Unknown decision");
 		return decisionDetails(decision);
 	}],
 	["settings", (read) => main(read).settings.view()],
-	["settings/", (read) => text$1(read, JSON.stringify(main(read).settings.block(read.rest)))],
+	["settings/", (read) => text$2(read, JSON.stringify(main(read).settings.block(read.rest)))],
 	["prompts", (read) => {
 		const host = main(read), current = host.prompts.current(), status = host.sessions.status();
 		const history = host.prompts.history(read.offset, Math.min(read.limit ?? 20, 50)), skills = host.prompts.skills(current.config).map(([name]) => name);
@@ -4520,7 +4520,7 @@ const ROUTES = [
 			parts: parts()
 		} : /^\d+$/.test(rest) ? Number(rest) === 0 && prompts.current().revision === 0 ? prompts.current() : prompts.version(Number(rest)) : void 0;
 		if (!version || ticketId && !host.mayRead(sessionId, version.revision)) throw new Error("Unknown or inaccessible prompt version");
-		return text$1({
+		return text$2({
 			...read,
 			resource: rest === "current" ? `prompts/${version.revision}` : resource
 		}, JSON.stringify(version));
@@ -4528,7 +4528,7 @@ const ROUTES = [
 	["prompt-preview/", (read) => {
 		const body = main(read).pages.get(`${read.sessionId}:${read.resource}`);
 		if (body === void 0) throw new Error("Unknown preview for this Session");
-		return text$1(read, body);
+		return text$2(read, body);
 	}],
 	["models", async (read) => {
 		const host = main(read), catalog = await host.context.sessionController.modelCatalog(), settings = host.store.settings();
@@ -4551,7 +4551,7 @@ const ROUTES = [
 	["models/", async (read) => {
 		const models = (await main(read).context.sessionController.modelCatalog()).groups.find((group) => group.id === read.rest)?.models;
 		if (!models) throw new Error("Unknown model provider");
-		return list(read, (offset, count) => models.slice(offset, offset + count));
+		return list$1(read, (offset, count) => models.slice(offset, offset + count));
 	}],
 	["feishu/", async (read) => {
 		const source = trigger(read.host, read.rest.split("/")[0], read.ticketId);
@@ -4593,7 +4593,7 @@ const ROUTES = [
 					...around.after ? { after: triggerLine(around.after) } : {}
 				}
 			} : {},
-			...text$1(read, found.text)
+			...text$2(read, found.text)
 		};
 	}],
 	["ticket/", async (read) => {
@@ -4658,7 +4658,7 @@ const ROUTES = [
 			}] : [];
 		}).reverse().map((event) => JSON.stringify(event)).join("\n");
 		else throw new Error("Unknown context resource");
-		return text$1(read, body);
+		return text$2(read, body);
 	}]
 ];
 /**
@@ -5961,7 +5961,7 @@ var DshExecutor = class {
 /** Returns an error message explaining why `version` cannot be opened: older schemas need a new state directory. */
 const tooOld = (version) => `Orchestrator database schema ${version} predates schema 10, which this version cannot migrate; start with a new state directory`;
 const isObject = (value) => !!value && typeof value === "object" && !Array.isArray(value);
-const text = (value) => typeof value === "string" && value ? value : void 0;
+const text$1 = (value) => typeof value === "string" && value ? value : void 0;
 /** Runs one migration step, prefixing any thrown error with the name of the record that failed. */
 function step(record, work) {
 	try {
@@ -6463,27 +6463,27 @@ const CELLS = [
 function basisOf(stored) {
 	const old = isObject(stored) ? stored : {};
 	if (typeof old.via === "string") return old;
-	const chat = text(old.chatId) ? {
+	const chat = text$1(old.chatId) ? {
 		source: "feishu",
 		scope: {
 			chatId: old.chatId,
 			direct: old.direct === true
 		}
 	} : {};
-	const received = text(old.source) ? {
+	const received = text$1(old.source) ? {
 		source: old.source,
 		...isObject(old.scope) ? { scope: old.scope } : {},
-		...text(old.row) ? { row: old.row } : {}
+		...text$1(old.row) ? { row: old.row } : {}
 	} : chat;
-	const sender = text(old.sender) ?? text(old.member);
+	const sender = text$1(old.sender) ?? text$1(old.member);
 	const common = {
 		...received,
 		...sender ? { sender } : {},
 		...Array.isArray(old.rules) ? { rules: old.rules } : {}
 	};
 	const addressed = old.addressed === "mention" || old.addressed === "direct" ? old.addressed : old.direct === true ? "direct" : old.mention === true ? "mention" : void 0;
-	const mode = text(old.mode);
-	const authority = text(old.legacyAuthority) ? { authority: old.legacyAuthority } : {};
+	const mode = text$1(old.mode);
+	const authority = text$1(old.legacyAuthority) ? { authority: old.legacyAuthority } : {};
 	if (old.followup === true) return {
 		via: "followup",
 		...common,
@@ -6496,7 +6496,7 @@ function basisOf(stored) {
 		...addressed ? { addressed } : {},
 		...old.observation === true ? { observation: { mode: mode ?? "auto" } } : {}
 	};
-	if (addressed && sender && text(old.source)) return {
+	if (addressed && sender && text$1(old.source)) return {
 		via: "addressed",
 		...common,
 		addressed
@@ -6518,13 +6518,13 @@ function ticketOf(old, answers = /* @__PURE__ */ new Map(), human = () => false,
 	const { meta: storedMeta, ...rest } = old;
 	const ticket = rest;
 	const meta = storedMeta ?? {};
-	const triggerId = text(meta.sourceTriggerId) ?? "";
+	const triggerId = text$1(meta.sourceTriggerId) ?? "";
 	const triggerIds = Array.isArray(meta.triggerIds) ? meta.triggerIds : triggerId ? [triggerId] : [];
-	const directory = text(meta.workspace);
+	const directory = text$1(meta.workspace);
 	const execution = directory ? {
-		name: text(meta.name) ?? basename(directory),
+		name: text$1(meta.name) ?? basename(directory),
 		directory,
-		assignment: text(meta.assignment) ?? text(meta.legacyPrompt) ?? ""
+		assignment: text$1(meta.assignment) ?? text$1(meta.legacyPrompt) ?? ""
 	} : void 0;
 	const inputs = ticket.inputs.map((input) => input.kind === "trigger" ? {
 		...input,
@@ -6549,7 +6549,7 @@ function ticketOf(old, answers = /* @__PURE__ */ new Map(), human = () => false,
 		...ticket.mandate,
 		basis: basisOf(ticket.mandate.basis)
 	};
-	const delivery = ticket.delivery ?? (text(meta.deliveryError) ? {
+	const delivery = ticket.delivery ?? (text$1(meta.deliveryError) ? {
 		error: meta.deliveryError,
 		at: ticket.updatedAt
 	} : void 0);
@@ -8909,6 +8909,19 @@ const SaveRequest = z.object({
 	value: z.unknown(),
 	revision: z.number().int().nonnegative()
 });
+/**
+* The tower missions of this workspace, folded into the task list only when a tower actually ran in it. A canvas that cannot read
+* a tower's plan still has to draw the tickets, so a Host without this reader — or a state file that fails mid-read — costs the
+* missions and nothing else.
+*/
+async function towerOf(runtime) {
+	try {
+		const tower = await runtime.tower?.();
+		return tower === void 0 ? {} : { tower };
+	} catch {
+		return {};
+	}
+}
 function routes(runtime) {
 	const { store } = runtime;
 	const ticket = (id) => {
@@ -8918,18 +8931,21 @@ function routes(runtime) {
 	const promptBody = (input) => input.body(4 * runtime.machine.promptMaxChars.get() + 4096);
 	return {
 		"GET state": () => stateView(runtime),
-		"GET tasks": () => tasksView({
-			masterId: runtime.masterId,
-			active: runtime.sessions.active(runtime.masterId),
-			paused: runtime.store.settings().paused,
-			maxWorkers: runtime.store.settings().executor.maxWorkers,
-			openTickets: () => runtime.store.tickets.open(),
-			live: (ticket) => runtime.executor.running(ticket),
-			waiting: (sessionId) => runtime.sessions.waiting(sessionId),
-			todos: (sessionId) => runtime.sessions.todoList(sessionId),
-			tool: (sessionId) => runtime.sessions.toolNow(sessionId),
-			children: () => runtime.sessions.children(),
-			conversation: () => runtime.sessions.conversation()
+		"GET tasks": async () => ({
+			...tasksView({
+				masterId: runtime.masterId,
+				active: runtime.sessions.active(runtime.masterId),
+				paused: runtime.store.settings().paused,
+				maxWorkers: runtime.store.settings().executor.maxWorkers,
+				openTickets: () => runtime.store.tickets.open(),
+				live: (ticket) => runtime.executor.running(ticket),
+				waiting: (sessionId) => runtime.sessions.waiting(sessionId),
+				todos: (sessionId) => runtime.sessions.todoList(sessionId),
+				tool: (sessionId) => runtime.sessions.toolNow(sessionId),
+				children: () => runtime.sessions.children(),
+				conversation: () => runtime.sessions.conversation()
+			}),
+			...await towerOf(runtime)
 		}),
 		"POST tasks/:id/ask": async ({ params, body }) => {
 			const id = ticket(params.id);
@@ -9399,11 +9415,11 @@ var AgentDelivery = class {
 };
 //#endregion
 //#region src/app/retry-health.ts
-const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+const record$1 = (value) => value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
 const ordinal = (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 /** Identify model budget exhaustion from structured failure metadata without inspecting assistant message content. */
 function budgetFailure(value) {
-	const failure = record(value);
+	const failure = record$1(value);
 	if (!failure) return false;
 	if ([
 		401,
@@ -9414,8 +9430,8 @@ function budgetFailure(value) {
 	if (typeof failure.message !== "string") return false;
 	const message = failure.message.slice(0, 8192);
 	try {
-		const body = record(JSON.parse(message.slice(message.indexOf("{"))));
-		const error = record(body?.error) ?? body;
+		const body = record$1(JSON.parse(message.slice(message.indexOf("{"))));
+		const error = record$1(body?.error) ?? body;
 		if (error?.type === "budget_exceeded" || error?.code === "budget_exceeded") return true;
 	} catch {}
 	return /\bBudget has been exceeded(?:!|[.:]|$)/i.test(message);
@@ -9461,7 +9477,7 @@ var RetryHealth = class {
 		}
 		if (event.seq <= state.seq) return;
 		state.seq = event.seq;
-		const data = record(event.data);
+		const data = record$1(event.data);
 		if (!data) return;
 		if (event.type === "turn/start" || event.type === "turn/end") {
 			if (!ordinal(data.turn) || data.turn < state.turn) return;
@@ -9487,7 +9503,7 @@ var RetryHealth = class {
 		if (!ordinal(data.turn) || !ordinal(data.step)) return;
 		if (data.turn < state.turn || data.turn === state.turn && (state.ended || data.step < state.step)) return;
 		if (event.type === "assistant/message") {
-			const source = record(record(data.message)?.source);
+			const source = record$1(record$1(data.message)?.source);
 			if (state.active && data.turn === state.turn && data.step === state.step && data.interrupted !== true && source?.kind === "model" && source.provider === state.active.provider) {
 				state.active = void 0;
 				state.settled = true;
@@ -10876,6 +10892,97 @@ var ChildWorkspaces = class {
 	}
 };
 //#endregion
+//#region src/app/tower.ts
+/**
+* The tower missions a workspace is running, read from the tower's own state file.
+*
+* A tower fleet is neither a ticket nor a plain child Session: the tower keeps its plan in `.tower/comms/state.json` inside the
+* workspace it was started in, and its workers are ordinary child Sessions of that workspace's main Session. Reading that file
+* is what lets the canvas show the plan the tower is executing instead of a row of anonymous child Sessions — and it costs one
+* small file read per refresh, only when a tower has actually run there.
+*
+* Nothing here imports the tower: a workspace without it has no file, which reads as "no missions" rather than an error, and a
+* state file this version does not understand reads the same way. The canvas is a view, never a dependency.
+*/
+/** Where the tower keeps its state, relative to the workspace it was started in. */
+const STATE_PATH = [
+	".tower",
+	"comms",
+	"state.json"
+];
+const readText = (path) => readFile(path, "utf8");
+function text(value) {
+	return typeof value === "string" && value !== "" ? value : void 0;
+}
+function record(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+}
+function list(value) {
+	return Array.isArray(value) ? value : [];
+}
+/**
+* Pick the missions out of a parsed state file.
+* @param state - whatever the file held.
+* @param live - whether a Session's turn runs now.
+* @returns the missions, or undefined when this is not a tower state file at all.
+*/
+function towerMissions(state, live) {
+	const root = record(state);
+	if (root === void 0 || !Array.isArray(root.missions)) return void 0;
+	const sessionOf = /* @__PURE__ */ new Map();
+	for (const entry of list(record(root.roster)?.agents)) {
+		const agent = record(entry);
+		const mission = text(agent?.missionId), session = text(agent?.sessionId);
+		if (mission !== void 0 && session !== void 0 && !sessionOf.has(mission)) sessionOf.set(mission, session);
+	}
+	return list(root.missions).flatMap((item) => {
+		const mission = record(item);
+		const id = text(mission?.id), title = text(mission?.title);
+		if (id === void 0 || title === void 0) return [];
+		const sessionId = sessionOf.get(id), owner = text(mission?.owner), tasks = list(mission?.tasks);
+		return [{
+			id,
+			title,
+			status: text(mission?.status) ?? "planned",
+			kind: text(mission?.kind) ?? "build",
+			branch: text(mission?.branch) ?? "",
+			...owner === void 0 ? {} : { owner },
+			...sessionId === void 0 ? {} : { sessionId },
+			live: sessionId !== void 0 && live(sessionId),
+			tasks: {
+				done: tasks.filter((task) => record(task)?.done === true).length,
+				total: tasks.length
+			},
+			blockers: list(mission?.blockers).length
+		}];
+	});
+}
+/**
+* Read the tower state of one workspace.
+* @param cwd - the main Session's working directory, which is where a tower keeps `.tower`.
+* @param live - whether a Session's turn runs now.
+* @param read - how to read a file, so a test needs no directory.
+* @returns the missions, or undefined when this workspace never ran a tower.
+*/
+async function readTowerMissions(cwd, live, read = readText) {
+	if (cwd === void 0 || cwd === "") return void 0;
+	let raw;
+	try {
+		raw = await read(join(cwd, ...STATE_PATH));
+	} catch {
+		return;
+	}
+	try {
+		const missions = towerMissions(JSON.parse(raw), live);
+		return missions === void 0 ? void 0 : {
+			workspace: cwd,
+			missions
+		};
+	} catch {
+		return;
+	}
+}
+//#endregion
 //#region src/app/tools/executor.ts
 /** Executor Session tools for reading ticket context, acknowledging requests, managing threads, handing back out-of-scope triggers, and reporting status. */
 function executorTools(host, ticket) {
@@ -11371,6 +11478,11 @@ var Runtime = class extends Service {
 			at: now()
 		});
 	}
+	/** The main Session's working directory: where a tower started from that Session keeps `.tower`. */
+	masterWorkdir() {
+		const header = this.ctx.agents.get(this.masterId)?.session.header;
+		return typeof header?.cwd === "string" ? header.cwd : void 0;
+	}
 	httpHost() {
 		const runtime = this;
 		const { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, setup, passes } = this;
@@ -11405,7 +11517,8 @@ var Runtime = class extends Service {
 			requestPass: () => {
 				passes.request();
 			},
-			models: () => this.ctx.sessionController.modelCatalog()
+			models: () => this.ctx.sessionController.modelCatalog(),
+			tower: () => readTowerMissions(runtime.masterWorkdir(), (sessionId) => runtime.sessions.active(sessionId))
 		};
 	}
 	/** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */

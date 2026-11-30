@@ -130,6 +130,22 @@ function serve(runtime: Partial<Record<keyof HttpHost, unknown>>) {
   }
 }
 
+it('carries the workspace tower missions with the tickets, and still answers when the tower cannot be read', async () => {
+  const missions = [{ id: 'M1', title: 'fix the parser', status: 'active', kind: 'build', branch: 'feat/parser', live: true,
+    tasks: { done: 1, total: 2 }, blockers: 0 }]
+  // The route reads the main Session through six readers besides the tickets, so the host stands in for all of them.
+  const base = { masterId: 'master', store: { tickets: { open: () => [] }, settings: () => ({ paused: false,
+    executor: { maxWorkers: 2 } }) }, sessions: { active: () => false, waiting: () => false, todoList: () => undefined,
+    toolNow: () => undefined, children: () => [], conversation: () => [] }, executor: { running: () => false } }
+  const withTower = await serve({ ...base, tower: async () => ({ workspace: '/workspace', missions }) })('GET', 'tasks')
+  expect(withTower.body.tower).toEqual({ workspace: '/workspace', missions })
+  // A tower whose state cannot be read costs the missions, never the ticket list.
+  const broken = await serve({ ...base, tower: async () => { throw new Error('EACCES') } })('GET', 'tasks')
+  expect(broken.status).toBe(200)
+  expect(broken.body.tower).toBeUndefined()
+  expect(broken.body.tasks).toEqual([])
+})
+
 it('answers the task list from the store, the executor and the sessions, and carries a question to the main Session', async () => {
   const ask = vi.fn(), stored = ticket('abc', { title: '修复登录', assignments: [started] })
   const call = serve({ masterId: 'master', store: { tickets: { open: () => [stored], get: (id: string) => id === 'abc' ? stored : undefined },

@@ -528,6 +528,33 @@ export function CanvasPage({ intervalMs = POLL_MS }: { intervalMs?: number }) {
               </footer>
             </article>
           })}
+          {(data?.tower?.missions.length ?? 0) > 0 && <>
+            <h3 className="dt-canvas-group">{t('canvas.towerGroup', { total: String(data?.tower?.missions.length ?? 0) })}</h3>
+            {data?.tower?.missions.map(mission => {
+              const id = `tower:${mission.id}`
+              // A tower worker is a child Session nothing else names, so the card carries the plan: what it is, how far it got,
+              // and which Session runs it — the child card below only says "a Session exists".
+              const dot = mission.status === 'blocked' ? 'error' : mission.live ? 'ongoing'
+                : mission.status === 'completed' || mission.status === 'merged' ? 'done' : 'idle'
+              return <article key={id} className="dt-canvas-card" data-node={id} data-kind="tower" style={place(id)} onPointerDown={stop}>
+                <header className="dt-canvas-card-head">
+                  <h3 className="dt-canvas-card-title dt-canvas-handle" tabIndex={0} {...handle(id)}>
+                    <Icon name="hash" size={14} />{t('canvas.towerMission', { id: mission.id })}</h3>
+                  <StateDot state={dot} />
+                </header>
+                <p className="dt-canvas-clamp" title={mission.title}>{mission.title}</p>
+                <p className="dt-canvas-meta">{mission.status} · {t('canvas.towerTasks', { done: String(mission.tasks.done), total: String(mission.tasks.total) })}</p>
+                <p className="dt-canvas-meta">{mission.branch === '' ? mission.kind : t('canvas.towerBranch', { branch: mission.branch })}
+                  {mission.owner === undefined ? '' : ` · ${t('canvas.towerOwner', { owner: mission.owner })}`}</p>
+                {mission.blockers > 0 && <p className="dt-canvas-meta dt-error">{t('canvas.towerBlocked', { count: String(mission.blockers) })}</p>}
+                {mission.sessionId !== undefined && <footer className="dt-canvas-card-foot">
+                  <Button variant="ghost" size="sm" icon={<Icon name="session" size={14} />}
+                    onClick={() => { openSession(mission.sessionId!).catch(failure => notify(failure instanceof Error ? failure.message : String(failure))) }}>
+                    {t('dock.openWorker')}</Button>
+                </footer>}
+              </article>
+            })}
+          </>}
           {kidsOf(data?.masterId ?? '').length > 0 && <>
             <h3 className="dt-canvas-group">{t('canvas.otherChildren', { total: String(kidsOf(data?.masterId ?? '').length) })}</h3>
             {kidsOf(data?.masterId ?? '').map(child => {

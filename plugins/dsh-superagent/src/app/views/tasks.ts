@@ -7,6 +7,7 @@ import { latestAssignment, type Ticket, type TicketStage } from '../../core/inde
 import { ticketLine } from '../../core/questions.ts'
 import type { Exchange, Todos } from '../sessions.ts'
 import { ticketSummary } from './records.ts'
+import type { TowerView } from '../tower.ts'
 
 /** How many tasks the composer dock lists; the canvas and the panel show them all. */
 export const DOCK_TASKS = 12
@@ -85,6 +86,8 @@ export interface TasksView {
   children: readonly ChildSession[]
   /** The main Session's latest exchanges, oldest first: the operator's questions from the task canvas and the replies that ended its turns. */
   conversation: readonly Exchange[]
+  /** The tower missions the workspace runs, when its tower has any: the plan behind the child Sessions. */
+  tower?: TowerView
 }
 /** What the task views read: the open tickets, the main Session's state, the executor's live state, and each managed Session's last todo list. */
 export interface TasksHost {

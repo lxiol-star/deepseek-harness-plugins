@@ -1725,6 +1725,12 @@ window.__ModuleLoader__.load({
 			"dock.running": ["{count} 个执行中", "{count} working"],
 			"canvas.otherChildren": ["其他子会话 · {total}", "Other child Sessions · {total}"],
 			"canvas.child": ["子会话", "Child Session"],
+			"canvas.towerGroup": ["Tower 任务 · {total}", "Tower missions · {total}"],
+			"canvas.towerMission": ["Tower 任务 · {id}", "Tower mission · {id}"],
+			"canvas.towerTasks": ["清单 {done}/{total}", "{done}/{total} tasks"],
+			"canvas.towerBlocked": ["阻塞 {count}", "{count} blocked"],
+			"canvas.towerBranch": ["分支 {branch}", "branch {branch}"],
+			"canvas.towerOwner": ["负责人 {owner}", "owner {owner}"],
 			"canvas.childOrigin.subagent": ["子 agent", "subagent"],
 			"canvas.childOrigin.other": ["协作方", "collaborator"],
 			"canvas.noChildTitle": ["未命名子会话", "Untitled child"],
@@ -8270,139 +8276,209 @@ window.__ModuleLoader__.load({
 									children: t("canvas.lane.workers")
 								}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
 									className: "dt-canvas-stack",
-									children: [workers.map((task) => {
-										const id = `worker:${task.sessionId}`;
-										const tags = workerTags({
-											waiting: task.waiting,
-											unread: completionUnread(status, task.sessionId)
-										});
-										return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("article", {
-											className: "dt-canvas-card",
-											"data-node": id,
-											"data-kind": "worker",
-											"data-tone": tags[0]?.tone,
-											style: place(id),
-											onPointerDown: stop,
-											children: [
-												/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-													className: "dt-canvas-card-head",
-													children: [
-														/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("h3", {
+									children: [
+										workers.map((task) => {
+											const id = `worker:${task.sessionId}`;
+											const tags = workerTags({
+												waiting: task.waiting,
+												unread: completionUnread(status, task.sessionId)
+											});
+											return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("article", {
+												className: "dt-canvas-card",
+												"data-node": id,
+												"data-kind": "worker",
+												"data-tone": tags[0]?.tone,
+												style: place(id),
+												onPointerDown: stop,
+												children: [
+													/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+														className: "dt-canvas-card-head",
+														children: [
+															/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("h3", {
+																className: "dt-canvas-card-title dt-canvas-handle",
+																tabIndex: 0,
+																...handle(id),
+																children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
+																	name: "running",
+																	size: 14
+																}), t("canvas.worker")]
+															}),
+															tags.map((tag) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Tag, {
+																tone: tag.tone,
+																children: t(tag.key)
+															}, tag.key)),
+															/* @__PURE__ */ (0, react_jsx_runtime.jsx)(StateDot, { state: task.live ? "ongoing" : "idle" })
+														]
+													}),
+													/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+														className: "dt-canvas-clamp",
+														title: task.title,
+														children: t("canvas.workerOf", { title: task.title })
+													}),
+													kidsOf(task.sessionId).length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+														className: "dt-canvas-kids",
+														children: kidsOf(task.sessionId).map((child) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+															className: "dt-canvas-kid",
+															"data-live": child.live ? "1" : void 0,
+															children: [
+																/* @__PURE__ */ (0, react_jsx_runtime.jsx)(StateDot, { state: child.live ? "ongoing" : "idle" }),
+																/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+																	className: "dt-canvas-clamp",
+																	title: child.title ?? child.id,
+																	children: child.title ?? t("canvas.noChildTitle")
+																}),
+																/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+																	className: "dt-canvas-kid-origin",
+																	children: childOrigin(t, child.origin)
+																})
+															]
+														}, child.id))
+													}),
+													/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+														className: "dt-canvas-meta",
+														children: t(task.live ? "dock.live" : "dock.idle")
+													}),
+													/* @__PURE__ */ (0, react_jsx_runtime.jsx)("footer", {
+														className: "dt-canvas-card-foot",
+														children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+															variant: "ghost",
+															size: "sm",
+															icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
+																name: "session",
+																size: 14
+															}),
+															onClick: () => {
+																openSession(task.sessionId ?? "").catch((failure) => notify(failure instanceof Error ? failure.message : String(failure)));
+															},
+															children: t("dock.openWorker")
+														})
+													})
+												]
+											}, id);
+										}),
+										(data?.tower?.missions.length ?? 0) > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+											className: "dt-canvas-group",
+											children: t("canvas.towerGroup", { total: String(data?.tower?.missions.length ?? 0) })
+										}), data?.tower?.missions.map((mission) => {
+											const id = `tower:${mission.id}`;
+											const dot = mission.status === "blocked" ? "error" : mission.live ? "ongoing" : mission.status === "completed" || mission.status === "merged" ? "done" : "idle";
+											return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("article", {
+												className: "dt-canvas-card",
+												"data-node": id,
+												"data-kind": "tower",
+												style: place(id),
+												onPointerDown: stop,
+												children: [
+													/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+														className: "dt-canvas-card-head",
+														children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("h3", {
 															className: "dt-canvas-card-title dt-canvas-handle",
 															tabIndex: 0,
 															...handle(id),
 															children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
-																name: "running",
+																name: "hash",
 																size: 14
-															}), t("canvas.worker")]
-														}),
-														tags.map((tag) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Tag, {
-															tone: tag.tone,
-															children: t(tag.key)
-														}, tag.key)),
-														/* @__PURE__ */ (0, react_jsx_runtime.jsx)(StateDot, { state: task.live ? "ongoing" : "idle" })
-													]
-												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-													className: "dt-canvas-clamp",
-													title: task.title,
-													children: t("canvas.workerOf", { title: task.title })
-												}),
-												kidsOf(task.sessionId).length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
-													className: "dt-canvas-kids",
-													children: kidsOf(task.sessionId).map((child) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-														className: "dt-canvas-kid",
-														"data-live": child.live ? "1" : void 0,
+															}), t("canvas.towerMission", { id: mission.id })]
+														}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(StateDot, { state: dot })]
+													}),
+													/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+														className: "dt-canvas-clamp",
+														title: mission.title,
+														children: mission.title
+													}),
+													/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+														className: "dt-canvas-meta",
 														children: [
-															/* @__PURE__ */ (0, react_jsx_runtime.jsx)(StateDot, { state: child.live ? "ongoing" : "idle" }),
-															/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-																className: "dt-canvas-clamp",
-																title: child.title ?? child.id,
-																children: child.title ?? t("canvas.noChildTitle")
-															}),
-															/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-																className: "dt-canvas-kid-origin",
-																children: childOrigin(t, child.origin)
+															mission.status,
+															" · ",
+															t("canvas.towerTasks", {
+																done: String(mission.tasks.done),
+																total: String(mission.tasks.total)
 															})
 														]
-													}, child.id))
-												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-													className: "dt-canvas-meta",
-													children: t(task.live ? "dock.live" : "dock.idle")
-												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("footer", {
-													className: "dt-canvas-card-foot",
-													children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
-														variant: "ghost",
-														size: "sm",
-														icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
-															name: "session",
-															size: 14
-														}),
-														onClick: () => {
-															openSession(task.sessionId ?? "").catch((failure) => notify(failure instanceof Error ? failure.message : String(failure)));
-														},
-														children: t("dock.openWorker")
+													}),
+													/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+														className: "dt-canvas-meta",
+														children: [mission.branch === "" ? mission.kind : t("canvas.towerBranch", { branch: mission.branch }), mission.owner === void 0 ? "" : ` · ${t("canvas.towerOwner", { owner: mission.owner })}`]
+													}),
+													mission.blockers > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+														className: "dt-canvas-meta dt-error",
+														children: t("canvas.towerBlocked", { count: String(mission.blockers) })
+													}),
+													mission.sessionId !== void 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("footer", {
+														className: "dt-canvas-card-foot",
+														children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+															variant: "ghost",
+															size: "sm",
+															icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
+																name: "session",
+																size: 14
+															}),
+															onClick: () => {
+																openSession(mission.sessionId).catch((failure) => notify(failure instanceof Error ? failure.message : String(failure)));
+															},
+															children: t("dock.openWorker")
+														})
 													})
-												})
-											]
-										}, id);
-									}), kidsOf(data?.masterId ?? "").length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
-										className: "dt-canvas-group",
-										children: t("canvas.otherChildren", { total: String(kidsOf(data?.masterId ?? "").length) })
-									}), kidsOf(data?.masterId ?? "").map((child) => {
-										const id = `child:${child.id}`;
-										return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("article", {
-											className: "dt-canvas-card",
-											"data-node": id,
-											"data-kind": "child",
-											style: place(id),
-											onPointerDown: stop,
-											children: [
-												/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
-													className: "dt-canvas-card-head",
-													children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("h3", {
-														className: "dt-canvas-card-title dt-canvas-handle",
-														tabIndex: 0,
-														...handle(id),
-														children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
-															name: "user",
-															size: 14
-														}), t("canvas.child")]
-													}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(StateDot, { state: child.live ? "ongoing" : "idle" })]
-												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
-													className: "dt-canvas-clamp",
-													title: child.title ?? child.id,
-													children: child.title ?? t("canvas.noChildTitle")
-												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
-													className: "dt-canvas-meta",
-													children: [
-														childOrigin(t, child.origin),
-														" · ",
-														t(child.live ? "dock.live" : "dock.idle")
-													]
-												}),
-												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("footer", {
-													className: "dt-canvas-card-foot",
-													children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
-														variant: "ghost",
-														size: "sm",
-														icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
-															name: "session",
-															size: 14
-														}),
-														onClick: () => {
-															openSession(child.id).catch((failure) => notify(failure instanceof Error ? failure.message : String(failure)));
-														},
-														children: t("dock.openWorker")
+												]
+											}, id);
+										})] }),
+										kidsOf(data?.masterId ?? "").length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("h3", {
+											className: "dt-canvas-group",
+											children: t("canvas.otherChildren", { total: String(kidsOf(data?.masterId ?? "").length) })
+										}), kidsOf(data?.masterId ?? "").map((child) => {
+											const id = `child:${child.id}`;
+											return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("article", {
+												className: "dt-canvas-card",
+												"data-node": id,
+												"data-kind": "child",
+												style: place(id),
+												onPointerDown: stop,
+												children: [
+													/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("header", {
+														className: "dt-canvas-card-head",
+														children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("h3", {
+															className: "dt-canvas-card-title dt-canvas-handle",
+															tabIndex: 0,
+															...handle(id),
+															children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
+																name: "user",
+																size: 14
+															}), t("canvas.child")]
+														}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(StateDot, { state: child.live ? "ongoing" : "idle" })]
+													}),
+													/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+														className: "dt-canvas-clamp",
+														title: child.title ?? child.id,
+														children: child.title ?? t("canvas.noChildTitle")
+													}),
+													/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("p", {
+														className: "dt-canvas-meta",
+														children: [
+															childOrigin(t, child.origin),
+															" · ",
+															t(child.live ? "dock.live" : "dock.idle")
+														]
+													}),
+													/* @__PURE__ */ (0, react_jsx_runtime.jsx)("footer", {
+														className: "dt-canvas-card-foot",
+														children: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+															variant: "ghost",
+															size: "sm",
+															icon: /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
+																name: "session",
+																size: 14
+															}),
+															onClick: () => {
+																openSession(child.id).catch((failure) => notify(failure instanceof Error ? failure.message : String(failure)));
+															},
+															children: t("dock.openWorker")
+														})
 													})
-												})
-											]
-										}, id);
-									})] })]
+												]
+											}, id);
+										})] })
+									]
 								})]
 							})
 						]

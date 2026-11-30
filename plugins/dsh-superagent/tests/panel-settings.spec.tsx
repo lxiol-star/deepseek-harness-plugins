@@ -75,7 +75,7 @@ it('offers every Provider the Host reports, routable first, and follows the chos
   expect([...effort!.querySelectorAll('option')].map(option => option.getAttribute('value'))).toEqual(['', 'low'])
   // A Model id belongs to its Provider, so switching Provider drops the Model instead of carrying a stale one across.
   await type(provider as HTMLSelectElement, 'deepseek-account')
-  expect(model!.value).toBe('')
+  expect((model as HTMLSelectElement).value).toBe('')
   expect([...model!.querySelectorAll('option')].map(option => option.getAttribute('value'))).toEqual(['', 'deepseek-flash'])
 })
 
