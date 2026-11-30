@@ -11,7 +11,7 @@
 - 中英文案同步：新增 `bucket.*` 六个分组名，以及 `dock.other` / `dock.fold` / `dock.unfold` / `dock.viewReport`；删掉不再使用的 `dock.omitted`。
 - 已知限制：分组标题跨列占位用的是内联样式（`client.css` 不在本版范围内），没有吸顶；工单多时在 264px 的列表里滚动，组标题会随卡片滚走。
 - **连带变化（`canvas.tsx` 未改）**：画布的「勾选一张待你处理的工单」取的是列表里第一张 `person` 工单，列表改序后它现在按 需处理 → 等你回答 → 待你审阅 的优先级取（同组内最新在前），不再是最晚更新的那张。这是共享同一份 `GET tasks` 顺序的结果；要改成显式按 bucket 取，得动 `canvas.tsx`，留作后续。
-- 单测：`tasks.spec` +1（`ticketBucket` 六组各一条、`buckets` 与列表一致、`GET tasks` 路由返回 `buckets`、新排序）、`dock.spec` +3（分组标题与折叠记忆 / 名额分配的纯函数，含 bucket 不认识的工单归「其他」/ 「待你审阅」的卡只有「查看报告」且无关闭按钮）；`canvas.spec`、`client.spec`、`installed-bundle.spec` 与 `panel-server` 夹具补上 `bucket` / `buckets`。变基到 0.2.22 后全量 67 文件 / 1291 用例，其中只有 `docs.spec` 2 条失败，是 base 带来的 `src/app/tower.ts` 与 `tests/tower.spec.ts` 尚未登记进原型仓的 `docs/007-architecture.md`，与本版无关。`lib/` 在变基后的树上重建并一并提交。
+- 单测：`tasks.spec` +1（`ticketBucket` 六组各一条、`buckets` 与列表一致、`GET tasks` 路由返回 `buckets`、新排序）、`dock.spec` +3（分组标题与折叠记忆 / 名额分配的纯函数，含 bucket 不认识的工单归「其他」/ 「待你审阅」的卡只有「查看报告」且无关闭按钮）；`canvas.spec`、`client.spec`、`installed-bundle.spec` 与 `panel-server` 夹具补上 `bucket` / `buckets`。变基到 0.2.22 后全量 67 文件 / 1291 用例全过。`lib/` 在变基后的树上重建并一并提交。
 
 ## 0.2.22 — 2026-11-30
 
