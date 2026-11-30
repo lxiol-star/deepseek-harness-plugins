@@ -7,7 +7,8 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { dirname } from 'node:path'
 import { z } from 'zod'
 import { key, liveTicket, type Ticket } from '../core/index.ts'
-import { mandateInstructions, ticketOfSession } from '../executor/dsh.ts'
+import { WORKER_PREFIX, mandateInstructions, ticketOfSession } from '../executor/dsh.ts'
+import { restoredTicket } from './archive.ts'
 import type { HealthEntry } from '../infra/health.ts'
 import { AgentDelivery, messageId } from './delivery.ts'
 import type { Effects } from './effects.ts'
@@ -234,12 +235,31 @@ export class Sessions {
       result = await ctx.sessionController.resolveAgent(id as SessionId)
     }
     if ('error' in result) throw result.error
+    await this.restore(id, role)
     const settings = this.host.store.settings()
     await initializeRoleModel(ctx, result.agent, role === 'orchestrator' ? settings.eval.model : settings.executor.model)
     await this.decorate(result.agent)
     ctx.permissionPresets.set(result.agent.session, 'danger-full-access')
     await ctx.sessionController.rename({ sessionId: id as SessionId, title })
     return result.agent
+  }
+  /**
+   * Brings a worker Session back before it is used again. DSH keeps an archived Session, and its subagents, from running a step
+   * until it is restored, so a worker whose Session was archived — by the dock, with its pages in Notion — and then woken by a new
+   * Input or a retry would end every turn blocked, and stay hidden. The host's archive set decides, not the ticket's record: a
+   * Session archived from anywhere is restored, and the ticket's `archived` moves to its `restored`, so the pages in Notion are not
+   * forgotten. The main Session is left as a person put it, and said of in the log.
+   */
+  private async restore(sessionId: string, role: 'orchestrator' | 'worker'): Promise<void> {
+    const registry = this.ctx.workspaceRegistry
+    if (!registry.archivedSessionIds.some(id => String(id) === sessionId)) return
+    if (role !== 'worker' || !sessionId.startsWith(WORKER_PREFIX)) {
+      this.ctx.logger.warn('dsh-superagent: Session %s is archived and is left so; DSH blocks its steps until a person restores it', sessionId)
+      return
+    }
+    await registry.unarchiveSession(sessionId as SessionId)
+    const ticketId = ticketOfSession(sessionId), ticket = ticketId ? this.host.store.tickets.get(ticketId) : undefined
+    if (ticket?.archived) this.host.store.tickets.save(restoredTicket(ticket, new Date()))
   }
   /** Returns whether `sessionId` already holds the message delivered under `requestId`, or `false` if the session does not exist. */
   async holds(sessionId: string, requestId: string): Promise<boolean> {

@@ -21,7 +21,7 @@
 DSH 插件管理器里安装指定版本（需要 DSH `^0.2.1-alpha.2`）：
 
 ```
-github:lxiol-star/deepseek-harness-plugins#dsh-superagent-v0.2.24&path:/plugins/dsh-superagent
+github:lxiol-star/deepseek-harness-plugins#dsh-superagent-v0.2.25&path:/plugins/dsh-superagent
 ```
 
 也可以从本地目录安装（`设置 → 插件 → 添加插件` 填本地路径）。
@@ -40,12 +40,15 @@ github:lxiol-star/deepseek-harness-plugins#dsh-superagent-v0.2.24&path:/plugins/
    - 执行器「此刻在跑哪个工具」直接显示在卡上（读文件 / 跑命令 / 看图…）。
    - 0.2.23 起任务条按**谁在等什么**分组，依次是：需处理（失败 / 受阻 / 输入未送达）→ 等你回答（执行器在回合里问你）→ 待你审阅（执行器已报 ready、等你验收）→ 执行中 → 其他（排队中 + 等待新触发，默认折叠，可展开，折叠状态会记住）。每组标题带自己的数量，任务条不再写「还有 N 个」。「待你审阅」的卡上「查看报告」打开那张工单的执行器会话先看报告。
    - 0.2.24 起任务条能**收尾**：每张卡的「⋯」关闭这一张，先弹对话框选结束方式（已完成 / 无需处理 / 人工停止，默认按分组：待你审阅→已完成，排队与等待→无需处理，其余→人工停止），可填原因，确认才执行。「待你审阅」组标题右侧是「全部标记完成」，「其他」组是「全部关闭（无需处理）」——点击后主机先**预览**：列出将关闭的每张工单和各自将丢弃的未读消息数，确认后凭一次性 token（5 分钟过期）只关预览里列出的那些；期间已结束或换了分组的会跳过并告诉你跳过了几张。需处理 / 等你回答 / 执行中三组**没有**批量入口，逐张判断。关闭的工单记为 `ended`（`by: human` + 所选 outcome），从任务条消失但历史保留；「清除」（dismiss）只用于「这条记录不该存在」，它对 worker 已报 ready 的工单现在也记为已完成而不是「人工停止」。主会话里对应的工具是 `orchestrator_ticket_close`。
+   - 0.2.25 起「⋯」是一张工单的**菜单**：「关闭工单…」就是上面那个对话框；「归档执行器会话到 Notion」把这张工单的执行器会话推到 Notion，然后把会话从列表里隐藏（见下文「归档到 Notion」）。关闭对话框里对已经停下来的工单还有一个勾选「同时归档执行器会话到 Notion」：先归档，全部页面成功才关单。
    - **子会话**分两类且分得清：主会话自己开的（分组「其他子会话」，虚线边框、人形图标），和执行器长出来的（画在**那张执行器卡内部**，缩进列表并标出来源）。
 6. 收拾子工作区也交给主 Session：`orchestrator_workspaces` 的 `op=list` 列出来，`op=archive` 按 DSH 客户端语义归档其中的会话，`op=delete`+`confirm=true` 才删工作区注册（默认不删，目录与会话日志保留；有会话在跑或未归档一律拒绝）。不要再让它去点 DevTools。
 
 来源事件（MSP / 工作区树 / GitHub）到达后出现在面板「触发」，被接受后进入「执行」，每个工单一个 worker Session。
 
 **执行器的工作区**：建目录时若这里还不是 git 仓库，会用临时身份 `git init` 并留一个空提交——需要底座 commit 的工具（例如 tower 模式）才能起来；已经是仓库的原样不动，没有 git 的宿主保持普通目录。
+
+**归档到 Notion**：做完或停下来的工单，它的执行器会话可以归档到 Notion 再隐藏——任务条卡片「⋯」→「归档执行器会话到 Notion」，或在关闭对话框里勾上「同时归档执行器会话」。前提是本机装了 `notion-current-session` 技能（`~/.agents/skills/notion-current-session`，或用 `notionSkillDir` 指定）并且 `~/.local/bin/ntn` 已登录（`ntn login`）；缺哪样，菜单项就灰掉并写明原因，**不会替你登录**。流程是两段式：主机先把会话渲染成页面（只含对话与工具调用摘要，单条按字节截断，超长按轮次拆页）并在本地按技能脚本同一套规则扫一遍凭据——**命中就停在预览，什么都不发，也没有「仍然发送」**；预览同时告诉你页数、字节数、是否含内网地址 / 绝对路径。确认后逐页经技能脚本推送，脚本自己的凭据门控（exit 4）是最终裁判：**任一页被拦，整批中止、会话不隐藏**；只有一张工单的全部页面都推上去，才调 DSH 原生归档把会话藏起来，并把 Notion 链接记在卡片上。transcript 只读不动；想反悔就「⋯」→「取消归档」，会话回到列表，Notion 页保留。只归档**执行器**会话，主会话永远不碰；执行器还在写、或这一轮没结束的工单不归档。归档过的工单之后若被重试或新消息唤醒，会话会先自动恢复再跑。
 
 **tower 模式**：装了 `dsh-kimi-tower` 且其 bundle patch 设置了 `agentCanEnable: true` 时，执行器可以用 `tower_activate` 在自己的工作区里自行进入 tower 模式（默认关闭，需要人敲 `/tower on`）。
 
@@ -55,6 +58,7 @@ github:lxiol-star/deepseek-harness-plugins#dsh-superagent-v0.2.24&path:/plugins/
 - **设置 → 评估**：规则与准入（来源事件是否允许开工单）。
 - **设置 → 执行**：worker 模型、并发、执行根目录、prepare 命令等。
 - 工单目录：触发携带工作区时落在 `<工作区>/.dsh-superagent/work/<工单>`，否则落在配置的执行根。
+- `notionSkillDir`：`notion-current-session` 技能所在目录（绝对路径），留空读 `~/.agents/skills/notion-current-session`。它只用来归档执行器会话到 Notion。
 
 ## 开发
 

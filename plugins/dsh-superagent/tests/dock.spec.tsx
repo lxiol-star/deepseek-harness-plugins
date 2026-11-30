@@ -5,8 +5,11 @@ import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { TaskBucket } from '../src/app/views/tasks.ts'
 import { ticketBucket } from '../src/app/views/tasks.ts'
-import type { TaskView, TasksView } from '../src/client/api.ts'
-import { askThroughComposer, dockDot, dockGroups, readCollapsed, readFolded, TaskDock, taskProgress, taskQuestion, type DockInput, type DockInputActions, type UseInput } from '../src/client/dock.tsx'
+import type { ArchivePreview, ArchivePreviewTicket, TaskView, TasksView } from '../src/client/api.ts'
+import {
+  archiveBlocked, askThroughComposer, dockDot, dockGroups, outcomeText, problemText, readCollapsed, readFolded, sizeText, TaskDock, taskProgress, taskQuestion,
+  warningText, type DockInput, type DockInputActions, type UseInput,
+} from '../src/client/dock.tsx'
 import { zh } from '../src/client/locales.ts'
 import { all, click, find, settle, tab, translator, type as typeInto, composerHook } from './fixtures/panel.tsx'
 import { server, usePanelServer } from './fixtures/panel-server.ts'
@@ -28,6 +31,7 @@ const running = (id: string) => task(id, { live: true, summary: '已改两个文
 const review = (id: string) => task(id, { stage: 'person', action: 'review', note: { text: 'PR #42 待验收', error: false } })
 const answer = (id: string) => task(id, { stage: 'person', action: 'answer', note: { text: '用哪种蓝？', error: false } })
 const failed = (id: string) => task(id, { stage: 'person', action: 'failed', note: { text: 'LlmError: 429', error: true } })
+const noSession = (id: string) => ({ ...failed(id), sessionId: '' })
 const queued = (id: string) => task(id, { action: 'queued', sessionId: '' })
 const idle = (id: string) => task(id, { stage: 'idle', summary: '等待 CI', sessionId: '' })
 /** The group headers of the list, in order. */
@@ -176,18 +180,23 @@ it('offers a ticket left for review its report to read first, and the close of i
   const [left] = cards()
   expect(left!.dataset.bucket).toBe('review')
   // The report button opens the worker's Session where the report is, and does nothing else: there is no second link to that
-  // Session. Closing is the `⋯` beside it, its own control, which opens a dialog and tells the host nothing yet, so one is never
-  // pressed for the other; how the ticket ends is decided in that dialog, after reading.
+  // Session. Closing is behind the `⋯` beside it, its own control, which opens the ticket's menu and tells the host nothing
+  // yet, so one is never pressed for the other; how the ticket ends is decided in the dialog the menu opens, after reading.
   expect(words(left!)).toEqual(['查看报告', '⋯'])
   expect(left!.querySelector('.dt-dock-open')).toBeNull()
   await click('查看报告')
   expect(opened).toHaveBeenCalledOnce()
   expect(opened).toHaveBeenCalledWith('worker-b')
-  // The other groups keep the link to the worker's Session, beside the close every card has, which sits on the card's first row.
+  // The other groups keep the link to the worker's Session, beside the menu every card has, which sits on the card's first row.
   expect(cards().slice(1).map(card => words(card))).toEqual([['⋯', '执行器会话'], ['⋯', '执行器会话']])
 })
 
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+const menu = () => document.querySelector<HTMLElement>('[role="menu"]')
+/** The `⋯` of a card, which opens that ticket's menu. */
+const more = (card: HTMLElement) => card.querySelector<HTMLElement>('.dt-dock-more')!
+/** Opens a card's menu and chooses closing from it: the way to the close dialog, since the menu holds more than closing. */
+const openClose = async (card: HTMLElement) => { await click(more(card)); await click(find('关闭工单…')) }
 const pickedOutcome = () => all('[role="tab"][aria-selected="true"]').map(tab => tab.textContent)
 const sent = (path: string) => server.requests.filter(request => request.method === 'POST' && request.path === path)
 /** What the dock says with no ticket ticked, where its notices go. */
@@ -199,11 +208,32 @@ it('closes one ticket as the operator picks, after a dialog that says what will 
   await mount()
   // The spy is the file's, so what earlier tests opened is counted apart from what this one does.
   const sessionsOpened = opened.mock.calls.length
-  const close = find('关闭「任务 b」')
-  // The button names what it does and that it opens a dialog, not a menu.
+  const button = more(cards()[0]!)
+  // The `⋯` names the ticket and says it opens a menu, not a dialog; the menu lists what can be done to the ticket, and its
+  // close item is the one that opens a dialog. Focus comes to the first item as the menu opens, the arrows move between the
+  // items and wrap round, and Escape closes the menu with focus back on the button, nothing sent.
+  expect(button.getAttribute('aria-haspopup')).toBe('menu')
+  expect(button.getAttribute('aria-label')).toBe(zh['dock.menu'].replace('{title}', '任务 b'))
+  button.focus()
+  await click(button)
+  expect(button.getAttribute('aria-expanded')).toBe('true')
+  const close = find('关闭工单…')
   expect(close.getAttribute('aria-haspopup')).toBe('dialog')
-  close.focus()
-  await click(close)
+  expect(all('[role="menuitem"]').map(item => item.textContent)).toEqual([zh['dock.closeMenu'], zh['dock.archiveMenu']])
+  expect(document.activeElement).toBe(close)
+  const archive = find(zh['dock.archiveMenu'])
+  await act(async () => { close.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  expect(document.activeElement).toBe(archive)
+  await act(async () => { archive.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+  expect(document.activeElement).toBe(close)
+  await act(async () => { close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  await settle()
+  expect(menu()).toBeNull()
+  expect(button.getAttribute('aria-expanded')).toBeNull()
+  expect(document.activeElement).toBe(button)
+  expect(server.requests.filter(request => request.method === 'POST')).toEqual([])
+  await click(button)
+  await click(find('关闭工单…'))
   // The dialog names the ticket and offers the outcome the group suggests — work left for review is done — with its reason in words.
   expect(dialog()!.textContent).toContain(zh['dock.closeOneLead'].replace('{title}', '任务 b'))
   expect(pickedOutcome()).toEqual(['已完成'])
@@ -215,9 +245,10 @@ it('closes one ticket as the operator picks, after a dialog that says what will 
   await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
   await settle()
   expect(dialog()).toBeNull()
-  expect(document.activeElement).toBe(close)
+  expect(document.activeElement).toBe(button)
   expect(sent('tickets/close')).toEqual([])
-  await click(close)
+  await click(button)
+  await click(find('关闭工单…'))
   await click(tab('人工停止'))
   expect(pickedOutcome()).toEqual(['人工停止'])
   expect(dialog()!.textContent).toContain(zh['dock.closeHint.stopped'])
@@ -234,7 +265,7 @@ it('closes one ticket as the operator picks, after a dialog that says what will 
 it('closes a ticket without a reason when none is typed, as the outcome the group suggested', async () => {
   server.tasks = snapshot([running('a')])
   await mount()
-  await click(find('关闭「任务 a」'))
+  await openClose(cards()[0]!)
   // Work that runs is stopped by closing it, which is the outcome offered first.
   expect(pickedOutcome()).toEqual(['人工停止'])
   await click('确认关闭')
@@ -496,4 +527,253 @@ it('summarizes a task list with one dot and names what a task is doing', () => {
   expect(taskProgress(translator(zh), review('a'))).toEqual({ text: 'PR #42 待验收' })
   expect(taskProgress(translator(zh), task('a', { todos: { done: 2, total: 2, current: '' } }))).toEqual({ ratio: '2/2', text: '' })
   expect(taskQuestion('a', '任务 a', '到哪一步了？')).toBe('[ticket a · 任务 a]\n到哪一步了？')
+})
+
+// Archiving a worker Session to Notion from the card's menu, and from the close dialog's box.
+/** A ticket the dock may archive now, as the Host says of a worker that settled its turn. */
+const settled = (id: string): TaskView => ({ ...review(id), canArchive: true })
+/** What the Host answered an archive preview, for the tickets named. */
+const previewOf = (tickets: ArchivePreviewTicket[]): { state: 'ready'; token: string; expires: number; tickets: ArchivePreviewTicket[] } =>
+  ({ state: 'ready', token: 'archive-token', expires: Date.now() + 300_000, tickets })
+const shown = (id: string, warnings: ArchivePreview['tickets'][number]['warnings'] = []): ArchivePreviewTicket =>
+  ({ id, title: `任务 ${id}`, sessionId: `worker-${id}`, pages: 1, bytes: 2048, warnings })
+/** Opens a card's menu and chooses archiving from it. */
+const openArchive = async (card: HTMLElement) => { await click(more(card)); await click(zh['dock.archiveMenu']) }
+/** The card of ticket `id`. */
+const cardOf = (id: string): HTMLElement => cards().find(card => card.querySelector('.dt-dock-name')!.textContent!.includes(`任务 ${id}`))!
+/** The item of the open menu by its words. */
+const item = (name: string): HTMLElement => all('[role="menuitem"]').find(entry => entry.textContent === name)!
+const box = () => document.querySelector<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')!
+
+it('offers, behind the `⋯`, to archive the worker Session of a ticket that may be, and words why another\'s may not', async () => {
+  server.tasks = snapshot([settled('b'), running('a'), answer('q'), noSession('f')])
+  await mount()
+  // Notion was asked of once, as the dock came to show tickets.
+  expect(server.requests.filter(request => request.path === 'archive/status')).toHaveLength(1)
+  await click(more(cardOf('b')))
+  expect(item(zh['dock.archiveMenu']).getAttribute('aria-disabled')).toBeNull()
+  await click(more(cardOf('a')))
+  // A worker that still runs, one that has not finished its turn, and a ticket with no Session yet: each says why, before it is clicked.
+  expect(item(zh['dock.archiveMenu']).getAttribute('aria-disabled')).toBe('true')
+  expect(item(zh['dock.archiveMenu']).title).toBe(zh['dock.archiveBlocked.live'])
+  await click(more(cardOf('q')))
+  expect(item(zh['dock.archiveMenu']).title).toBe(zh['dock.archiveBlocked.report'])
+  await click(more(cardOf('f')))
+  expect(item(zh['dock.archiveMenu']).title).toBe(zh['dock.archiveBlocked.none'])
+  // A press outside the menu closes it, with nothing asked of the Host, and so does focus leaving it.
+  await act(async () => { document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })) })
+  await settle()
+  expect(menu()).toBeNull()
+  await click(more(cardOf('b')))
+  expect(menu()).not.toBeNull()
+  await act(async () => { item(zh['dock.closeMenu']).dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: document.body })) })
+  await settle()
+  expect(menu()).toBeNull()
+  expect(server.archivePreviews).toEqual([])
+})
+
+it('greys the archive out, saying what keeps Notion away, and sends nothing when it is pressed anyway', async () => {
+  server.archiveStatus = { available: false, problem: 'ntn-logged-out', detail: 'ntn auth token exited 1' }
+  server.tasks = snapshot([settled('b')])
+  await mount()
+  await click(more(cards()[0]!))
+  const away = item(zh['dock.archiveMenu'])
+  expect(away.getAttribute('aria-disabled')).toBe('true')
+  expect(away.title).toBe(zh['dock.archiveBlocked.unavailable'].replace('{problem}', zh['archiveProblem.ntn-logged-out']))
+  // Pressed anyway, it does nothing: the menu stays, nothing is asked, and no dialog opens.
+  await click(away)
+  expect(menu()).not.toBeNull()
+  expect(dialog()).toBeNull()
+  expect(server.archivePreviews).toEqual([])
+  // A missing skill reads as itself, and a problem the dock has no words for as the Host words it.
+  const t = translator(zh)
+  expect(problemText(t, 'skill-missing')).toBe(zh['archiveProblem.skill-missing'])
+  expect(problemText(t, 'ntn-missing')).toBe(zh['archiveProblem.ntn-missing'])
+  expect(problemText(t, 'something-new', 'the Host said this')).toBe('the Host said this')
+  expect(problemText(t, 'something-new')).toBe('something-new')
+})
+
+it('archives from the menu after the Host\'s preview: the confirm sends the token back, and the card then says where the pages are', async () => {
+  server.archivePreview = previewOf([shown('b', [{ kind: 'intranet', count: 2 }, { kind: 'split', count: 3 }, { kind: 'clipped', count: 4 }])])
+  server.archiveResult = { state: 'archived', tickets: [{ id: 'b', state: 'archived', pages: 3, hidden: true,
+    notion: ['https://www.notion.so/b-1', 'https://www.notion.so/b-2', 'https://www.notion.so/b-3'] }] }
+  server.tasks = snapshot([settled('b')])
+  await mount()
+  await openArchive(cards()[0]!)
+  // The Host is asked to render and scan that ticket alone; the dialog is what the pages hold, and nothing is confirmed yet.
+  expect(server.archivePreviews).toEqual([['b']])
+  expect(dialog()!.textContent).toContain(zh['dock.archiveLead'])
+  expect(dialog()!.textContent).toContain(zh['dock.archiveTicketLine'].replace('{title}', '任务 b').replace('{pages}', '1').replace('{bytes}', '2K'))
+  expect(dialog()!.textContent).toContain(zh['dock.archiveWarning.intranet'].replace('{count}', '2'))
+  expect(dialog()!.textContent).toContain(zh['dock.archiveWarning.split'].replace('{count}', '3'))
+  expect(dialog()!.textContent).toContain(zh['dock.archiveWarning.clipped'].replace('{count}', '4'))
+  expect(server.archiveConfirms).toEqual([])
+  await click(zh['dock.archiveConfirm'])
+  // The token alone goes back, once; the result is the dialog's, with a link to every page, and the dock's notice says the same.
+  expect(server.archiveConfirms).toEqual(['archive-token'])
+  expect(dialog()!.textContent).toContain(zh['dock.archiveResult.archived'].replace('{title}', '任务 b').replace('{pages}', '3'))
+  expect(all('[role="dialog"] a').map(link => [link.textContent, link.getAttribute('href')])).toEqual([
+    ['Notion 第 1 页', 'https://www.notion.so/b-1'], ['Notion 第 2 页', 'https://www.notion.so/b-2'], ['Notion 第 3 页', 'https://www.notion.so/b-3']])
+  expect(said()).toContain(zh['dock.archiveResult.archived'].replace('{title}', '任务 b').replace('{pages}', '3'))
+  await click(zh['close'])
+  expect(dialog()).toBeNull()
+})
+
+it('stops at the preview on a credential-shaped line, and offers nothing to confirm', async () => {
+  server.archivePreview = { state: 'blocked', tickets: [shown('b', [{ kind: 'secret', page: 1, line: 12, name: 'high/github token' }])] }
+  server.tasks = snapshot([settled('b')])
+  await mount()
+  await openArchive(cards()[0]!)
+  expect(dialog()!.textContent).toContain(zh['dock.archiveBlockedLead'])
+  expect(dialog()!.textContent).toContain(zh['dock.archiveWarning.secret'].replace('{page}', '1').replace('{line}', '12').replace('{name}', 'high/github token'))
+  // Its footer offers to close the dialog, and nothing else: there is no confirm to press.
+  expect(all('[role="dialog"] .dt-modal-footer button').map(button => button.textContent)).toEqual([zh['close']])
+  await click(zh['close'])
+  expect(dialog()).toBeNull()
+  expect(server.archiveConfirms).toEqual([])
+})
+
+it('says when the skill\'s gate stopped a page at the confirm, or a page failed, and that nothing was hidden', async () => {
+  server.archivePreview = previewOf([shown('b')])
+  server.archiveResult = { state: 'failed-gated', tickets: [{ id: 'b', state: 'failed-gated', pages: 0, notion: [], hidden: false,
+    reason: 'page 1 stopped by the skill\'s gate', gated: [{ page: 1, line: 12, name: 'high/github token' }] }] }
+  server.tasks = snapshot([settled('b')])
+  await mount()
+  await openArchive(cards()[0]!)
+  await click(zh['dock.archiveConfirm'])
+  expect(dialog()!.textContent).toContain(zh['dock.archiveResult.failed-gated'].replace('{title}', '任务 b')
+    .replace('{where}', zh['dock.archiveGatedAt'].replace('{page}', '1').replace('{line}', '12').replace('{name}', 'high/github token')))
+  expect(said()).toBe(zh['dock.archiveResult.failed-gated'].replace('{title}', '任务 b')
+    .replace('{where}', zh['dock.archiveGatedAt'].replace('{page}', '1').replace('{line}', '12').replace('{name}', 'high/github token')))
+  await click(zh['close'])
+  // An ordinary failure says what the Host said of the page, and keeps the link to what went up before it.
+  server.archiveResult = { state: 'failed', tickets: [{ id: 'b', state: 'failed', pages: 1, notion: ['https://www.notion.so/b-1'], hidden: false, reason: 'page 2: ⛔ 网络不可达' }] }
+  await openArchive(cards()[0]!)
+  await click(zh['dock.archiveConfirm'])
+  expect(dialog()!.textContent).toContain(zh['dock.archiveResult.failed'].replace('{title}', '任务 b').replace('{reason}', 'page 2: ⛔ 网络不可达'))
+  expect(all('[role="dialog"] a').map(link => link.getAttribute('href'))).toEqual(['https://www.notion.so/b-1'])
+  // A preview the Host refuses is said and ends the dialog's asking; a confirm that expired too.
+  server.archiveResult = undefined
+  server.archiveConfirmRefused = zh['userError.archivePreviewExpired']
+  await click(zh['close'])
+  await openArchive(cards()[0]!)
+  await click(zh['dock.archiveConfirm'])
+  expect(dialog()!.textContent).toContain(zh['userError.archivePreviewExpired'])
+  expect(dialog()!.textContent).not.toContain(zh['dock.archiveConfirm'])
+})
+
+it('closes with the box ticked: the archive comes first, under its own preview, and the close follows it', async () => {
+  server.archivePreview = previewOf([shown('b')])
+  server.archiveResult = { state: 'archived', tickets: [{ id: 'b', state: 'archived', pages: 1, hidden: true, notion: ['https://www.notion.so/b-1'] }] }
+  server.tasks = snapshot([settled('b')])
+  await mount()
+  await openClose(cards()[0]!)
+  // The box is offered for a ticket whose worker settled its turn, and nothing happens for it until the confirm.
+  expect(box().closest('label')!.textContent).toBe(zh['dock.alsoArchive'])
+  expect(box().disabled).toBe(false)
+  expect(box().checked).toBe(false)
+  await click(box())
+  expect(box().checked).toBe(true)
+  await click(zh['dock.closeConfirm'])
+  // The Host is asked what the pages hold; the dialog turns to them, and nothing is closed yet.
+  expect(server.archivePreviews).toEqual([['b']])
+  expect(server.closes).toEqual([])
+  expect(dialog()!.querySelector('.dt-modal-description')!.textContent).toBe(zh['dock.archiveTitle'])
+  await click(zh['dock.archiveAndClose'])
+  // The archive confirmed, then the ticket closed as the dialog had it, with no reason typed; the notice says both.
+  expect(server.archiveConfirms).toEqual(['archive-token'])
+  expect(server.closes).toEqual([{ ticket_id: 'b', outcome: 'completed' }])
+  expect(dialog()).toBeNull()
+  expect(said()).toBe(zh['dock.closedOne'].replace('{title}', '任务 b') + zh['dock.closeArchived'].replace('{title}', '任务 b'))
+})
+
+it('leaves the close to the person when the archive stops, and closes without it when the box is cleared', async () => {
+  server.archivePreview = { state: 'blocked', tickets: [shown('b', [{ kind: 'secret', page: 2, line: 30, name: 'assignment:password' }])] }
+  server.tasks = snapshot([settled('b')])
+  await mount()
+  await openClose(cards()[0]!)
+  await click(box())
+  await click(zh['dock.closeConfirm'])
+  expect(dialog()!.textContent).toContain(zh['dock.archiveBlockedLead'])
+  expect(server.closes).toEqual([])
+  expect(server.archiveConfirms).toEqual([])
+  // Back to the close, where the box is still ticked: clearing it closes the ticket alone.
+  await click(zh['dock.back'])
+  expect(pickedOutcome()).toEqual(['已完成'])
+  expect(box().checked).toBe(true)
+  await click(box())
+  await click(zh['dock.closeConfirm'])
+  expect(server.closes).toEqual([{ ticket_id: 'b', outcome: 'completed' }])
+  // A preview the Host refused offers the close alone, or the way back to the dialog.
+  server.archiveRefused = zh['userError.archiveUnavailable'].replace('{problem}', zh['archiveProblem.ntn-missing'])
+  server.tasks = snapshot([settled('c')])
+  await mount()
+  await openClose(cardOf('c'))
+  await click(box())
+  await click(zh['dock.closeConfirm'])
+  expect(dialog()!.textContent).toContain(zh['userError.archiveUnavailable'].replace('{problem}', zh['archiveProblem.ntn-missing']))
+  await click(zh['dock.closeOnly'])
+  expect(server.closes.at(-1)).toEqual({ ticket_id: 'c', outcome: 'completed' })
+  expect(dialog()).toBeNull()
+})
+
+it('offers no box for a ticket whose worker still runs, and none to tick while Notion is away', async () => {
+  server.tasks = snapshot([running('a'), settled('b')])
+  await mount()
+  await openClose(cardOf('a'))
+  expect(document.querySelector('[role="dialog"] input[type="checkbox"]')).toBeNull()
+  await click(zh['cancel'])
+  server.archiveStatus = { available: false, problem: 'skill-missing', detail: 'no scripts/session_push.py under /skills' }
+  await mount()
+  await openClose(cardOf('b'))
+  expect(box().disabled).toBe(true)
+  expect(box().closest('label')!.title).toBe(zh['dock.archiveBlocked.unavailable'].replace('{problem}', zh['archiveProblem.skill-missing']))
+})
+
+it('shows an archived Session\'s pages on its card, and brings the Session back on request', async () => {
+  server.tasks = snapshot([{ ...review('b'), archived: { at: '2026-11-30T10:06:00.000Z', pages: 2, notion: ['https://www.notion.so/b-1', 'https://www.notion.so/b-2'] } },
+    task('h', { hidden: true })])
+  await mount()
+  const [archived, hidden] = cards()
+  expect(archived!.querySelector('.dt-dock-archive')!.textContent).toBe(zh['dock.archivedBadge'] + zh['dock.notionLink'].replace('{page}', '1') + zh['dock.notionLink'].replace('{page}', '2'))
+  expect([...archived!.querySelectorAll('a')].map(link => [link.textContent, link.target, link.rel])).toEqual([
+    ['Notion 第 1 页', '_blank', 'noopener noreferrer'], ['Notion 第 2 页', '_blank', 'noopener noreferrer']])
+  // A Session hidden without pages in Notion says so, and no link goes with it.
+  expect(hidden!.querySelector('[data-hidden]')!.textContent).toContain(zh['dock.hiddenBadge'])
+  expect(hidden!.querySelectorAll('a')).toHaveLength(0)
+  // Either is brought back from its menu, with the Host told once, and nothing archived again.
+  await click(more(archived!))
+  expect(all('[role="menuitem"]').map(entry => entry.textContent)).toEqual([zh['dock.closeMenu'], zh['dock.unarchiveMenu']])
+  await click(zh['dock.unarchiveMenu'])
+  expect(server.unarchives).toEqual(['b'])
+  expect(said()).toBe(zh['dock.unarchived'].replace('{title}', '任务 b'))
+  await click(more(hidden!))
+  await click(zh['dock.unarchiveMenu'])
+  expect(server.unarchives).toEqual(['b', 'h'])
+  expect(server.archivePreviews).toEqual([])
+})
+
+it('words a blocked archive, a warning, an outcome and a size from what the Host says', () => {
+  const t = translator(zh)
+  expect(archiveBlocked(t, settled('a'), { available: true, skill: '/s' })).toBeUndefined()
+  expect(archiveBlocked(t, settled('a'), undefined)).toBe(zh['dock.archiveBlocked.checking'])
+  expect(archiveBlocked(t, settled('a'), { available: false, problem: 'skill-missing', detail: '' })).toBe(zh['dock.archiveBlocked.unavailable'].replace('{problem}', zh['archiveProblem.skill-missing']))
+  expect(archiveBlocked(t, running('a'), { available: true, skill: '/s' })).toBe(zh['dock.archiveBlocked.live'])
+  expect(archiveBlocked(t, review('a'), { available: true, skill: '/s' })).toBe(zh['dock.archiveBlocked.report'])
+  expect(archiveBlocked(t, queued('a'), { available: true, skill: '/s' })).toBe(zh['dock.archiveBlocked.none'])
+  expect(sizeText(999)).toBe('999')
+  expect(sizeText(1000)).toBe('1K')
+  expect(sizeText(150_000)).toBe('150K')
+  expect(warningText(t, { kind: 'path', count: 3 })).toBe(zh['dock.archiveWarning.path'].replace('{count}', '3'))
+  expect(warningText(t, { kind: 'secret', page: 2, line: 5, name: 'high/jwt' })).toBe(zh['dock.archiveWarning.secret'].replace('{page}', '2').replace('{line}', '5').replace('{name}', 'high/jwt'))
+  const where = zh['dock.archiveGatedAt'].replace('{page}', '2').replace('{line}', '3').replace('{name}', 'high/jwt')
+  expect(outcomeText(t, { id: 'a', state: 'failed-gated', pages: 1, notion: [], hidden: false, gated: [{ page: 2, line: 3, name: 'high/jwt' }] }, '任务 a'))
+    .toBe(zh['dock.archiveResult.failed-gated'].replace('{title}', '任务 a').replace('{where}', where))
+  // A gate that named no line is placed by its page alone, which is the one after the last that went up.
+  expect(outcomeText(t, { id: 'a', state: 'failed-gated', pages: 1, notion: [], hidden: false }, '任务 a'))
+    .toBe(zh['dock.archiveResult.failed-gated'].replace('{title}', '任务 a').replace('{where}', zh['dock.archiveNoGateLine'].replace('{page}', '2')))
+  for (const skip of ['running', 'unsettled', 'gone', 'batch-stopped'] as const) {
+    expect(outcomeText(t, { id: 'a', state: 'skipped', pages: 0, notion: [], hidden: false, skipped: skip }, '任务 a')).toBe(zh[`dock.archiveResult.skipped.${skip}`].replace('{title}', '任务 a'))
+  }
+  expect(outcomeText(t, { id: 'a', state: 'skipped', pages: 0, notion: [], hidden: false }, '任务 a')).toBe(zh['dock.archiveResult.skipped.batch-stopped'].replace('{title}', '任务 a'))
 })

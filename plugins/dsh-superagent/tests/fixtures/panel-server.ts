@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, vi } from 'vitest'
 import { z } from 'zod'
 import type { ConfigForm, ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { Api, ApiResponse, CloseBatchResult, RouteParams } from '../../src/app/api.ts'
+import type { ArchiveBatchResult, ArchivePreview, ArchiveStatus } from '../../src/client/api.ts'
 import { SKILL_NAME, SKILL_PREFIX, TEAM_SECTIONS, builtInBase, builtInPart, builtInParts, composePrompt, composeSkill, defaultPrompts,
   environmentSection, policySection, promptParts } from '../../src/app/prompts.ts'
 import type { DroppedReply, HistoryView, Problem, PromptsView, SetupView, SourceStatusRow, SourceView, StateView, ThreadPageView,
@@ -135,6 +136,22 @@ export interface PanelServer {
   closeConfirmRefused?: string | undefined
   /** What a confirm answers, the empty result aside. */
   closeResult?: CloseBatchResult | undefined
+  /** What the dock learned of Notion, the reachable answer aside. */
+  archiveStatus?: ArchiveStatus | undefined
+  /** The tickets each archive preview named, in the order the dock asked. */
+  archivePreviews: string[][]
+  /** A refusal in place of an archive preview's answer: the message the Host would send. */
+  archiveRefused?: string | undefined
+  /** What an archive preview answers, the ready one-page answer aside. */
+  archivePreview?: ArchivePreview | undefined
+  /** The token each archive confirm sent. */
+  archiveConfirms: string[]
+  /** A refusal in place of an archive confirm's answer: the message the Host would send, such as an expired token. */
+  archiveConfirmRefused?: string | undefined
+  /** What an archive confirm answers, the archived answer aside. */
+  archiveResult?: ArchiveBatchResult | undefined
+  /** The tickets brought back with {@link POST tickets/unarchive}, in order. */
+  unarchives: string[]
 }
 export let server: PanelServer
 
@@ -297,6 +314,7 @@ function initial(): PanelServer {
     /** Messages said to the main Session with no ticket behind them. */
     says: [] as { text: string; files?: string[] }[],
     closes: [], closePreviews: [], closeConfirms: [],
+    archivePreviews: [], archiveConfirms: [], unarchives: [],
     /** Files written by {@link POST uploads}, under a state directory that no test reads. */
     uploads: [] as { name: string; path: string; bytes: number }[],
     /** Child Sessions the main Session started itself, served with the derived task view. */
@@ -447,6 +465,26 @@ const ROUTES: { [K in keyof Api]: Route<K> } = {
     server.closeConfirms.push(body.token)
     if (server.closeConfirmRefused) return refuse(400, server.closeConfirmRefused)
     return server.closeResult ?? { outcome: 'completed', closed: [], skipped: [], unreadDropped: 0 }
+  } },
+  // Archiving to Notion: what the dock learned of Notion, what each preview named, and a test's own answer or refusal in place
+  // of the ready one-page preview and of the archived result.
+  'GET archive/status': { answer: () => server.archiveStatus ?? { available: true, skill: '/skills/notion-current-session' } },
+  'POST tickets/archive/preview': { body: true, answer: ({ body }) => {
+    server.archivePreviews.push(body.ticketIds)
+    if (server.archiveRefused) return refuse(400, server.archiveRefused)
+    return server.archivePreview ?? { state: 'ready', token: 'archive-token', expires: Date.now() + 300_000,
+      tickets: body.ticketIds.map(id => ({ id, title: server.tasks?.tasks.find(task => task.id === id)?.title ?? id, sessionId: `worker-${id}`,
+        pages: 1, bytes: 2048, warnings: [] })) }
+  } },
+  'POST tickets/archive/confirm': { body: true, answer: ({ body }) => {
+    server.archiveConfirms.push(body.token)
+    if (server.archiveConfirmRefused) return refuse(400, server.archiveConfirmRefused)
+    return server.archiveResult ?? { state: 'archived', tickets: (server.archivePreviews.at(-1) ?? []).map(id =>
+      ({ id, state: 'archived', pages: 1, notion: [`https://www.notion.so/example/${id}`], hidden: true })) }
+  } },
+  'POST tickets/unarchive': { body: true, answer: ({ body }) => {
+    server.unarchives.push(body.ticket_id)
+    return { ticket_id: body.ticket_id, restored: true }
   } },
   'POST executor/pause': { body: true, answer: ({ body }) => {
     server.settings = { ...server.settings, paused: body.paused }

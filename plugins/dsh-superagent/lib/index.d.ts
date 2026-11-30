@@ -1,4 +1,4 @@
-import { $ as Thread, A as ReplyStatus, B as ChannelRef, C as DomainEvent, Ct as ReasonCode, D as OutboundMessage, Dt as Deployment, E as GateResult, Et as Config, F as ActorRef, G as Follow, H as DecisionKind, I as AdmissionCell, J as MandateBasis, K as FollowupRecords, L as Assignment, M as ScopeResult, N as SourceScope, O as Outbox, Ot as DeploymentConfig, P as AcceptMode, Q as Text, R as AssignmentState, S as Candidate, St as Reason, T as Executor, Tt as said, U as Evaluation, V as Decision, W as Execution, X as ReportState, Y as PolicyEffect, Z as Strength, _t as settled, at as TicketInput, b as AssessmentOutcome, bt as waitsForPerson, ct as TriggerDisposition, dt as latestAssignment, et as ThreadFact, ft as latestReport, gt as runningAssignment, ht as readUntil, it as TicketEndBy, j as Repositories, k as Policy, lt as followupOwners, mt as reached, nt as ThreadRef, ot as TicketOutcome, pt as liveTicket, q as Mandate, rt as Ticket, st as Trigger, tt as ThreadFacts, ut as isoTime, v as Settings, vt as threadKey, w as DomainEvents, wt as reasonText, x as Assessor, xt as REASONS, y as ReceiveResult, yt as ticketOutcome, z as Attention } from "./store-LYPmcn8x.js";
+import { $ as Thread, A as ReplyStatus, B as ChannelRef, C as DomainEvent, Ct as ReasonCode, D as OutboundMessage, Dt as Deployment, E as GateResult, Et as Config, F as ActorRef, G as Follow, H as DecisionKind, I as AdmissionCell, J as MandateBasis, K as FollowupRecords, L as Assignment, M as ScopeResult, N as SourceScope, O as Outbox, Ot as DeploymentConfig, P as AcceptMode, Q as Text, R as AssignmentState, S as Candidate, St as Reason, T as Executor, Tt as said, U as Evaluation, V as Decision, W as Execution, X as ReportState, Y as PolicyEffect, Z as Strength, _t as settled, at as TicketInput, b as AssessmentOutcome, bt as waitsForPerson, ct as TriggerDisposition, dt as latestAssignment, et as ThreadFact, ft as latestReport, gt as runningAssignment, ht as readUntil, it as TicketEndBy, j as Repositories, k as Policy, lt as followupOwners, mt as reached, nt as ThreadRef, ot as TicketOutcome, pt as liveTicket, q as Mandate, rt as Ticket, st as Trigger, tt as ThreadFacts, ut as isoTime, v as Settings, vt as threadKey, w as DomainEvents, wt as reasonText, x as Assessor, xt as REASONS, y as ReceiveResult, yt as ticketOutcome, z as Attention } from "./store-CLIYwf4w.js";
 import { Context } from "@deepseek-ai/cordis";
 //#region src/core/part.d.ts
 interface EngineOptions {
@@ -323,6 +323,15 @@ declare const USER_ERRORS: {
   readonly sourceNotInstalled: readonly ["refused", "The {source} Source kind is not installed"];
   readonly noLabels: readonly ["refused", "This Source has no names to refresh"];
   readonly nothingToSync: readonly ["refused", "The {source} Source's part of the Policy has nothing to sync from, or the Source is off or waiting for setup"];
+  readonly archiveMainSession: readonly ["refused", "Only the worker Session of a ticket is archived to Notion, never the main Session"];
+  readonly archiveLive: readonly ["refused", "The worker of ticket {ticket} still runs; archive its Session once it stopped"];
+  readonly archiveUnsettled: readonly ["refused", "The worker of ticket {ticket} has not finished its turn; archive its Session once it reported ready, dropped, blocked or failed"];
+  readonly archiveNoWorker: readonly ["refused", "Ticket {ticket} has no worker Session yet"];
+  readonly archiveNoLog: readonly ["missing", "The stored log of the worker Session of ticket {ticket} was not found"];
+  readonly archiveUnreadable: readonly ["refused", "The stored log of the worker Session of ticket {ticket} could not be read"];
+  readonly archivePreviewExpired: readonly ["refused", "This archive preview expired or was confirmed already; preview it again"];
+  readonly archiveUnavailable: readonly ["refused", "Archiving to Notion is unavailable: {problem}"];
+  readonly archiveNotArchived: readonly ["refused", "The worker Session of ticket {ticket} is not archived"];
 };
 type UserErrorCode = keyof typeof USER_ERRORS;
 /**

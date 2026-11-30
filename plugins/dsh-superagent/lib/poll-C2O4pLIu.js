@@ -175,10 +175,12 @@ const TIMEOUT_MS = 9e4;
 var CliError = class extends Error {
 	code;
 	exitCode;
-	constructor(message, code, exitCode) {
+	stdout;
+	constructor(message, code, exitCode, stdout) {
 		super(message);
 		this.code = code;
 		this.exitCode = exitCode;
+		this.stdout = stdout;
 	}
 };
 /** Extracts a sanitized error from a failed subprocess without echoing argv, which may contain message text. */
@@ -187,13 +189,15 @@ function commandError(error, program = "command") {
 	const exitCode = error && typeof error === "object" && "code" in error && typeof error.code === "number" ? error.code : void 0;
 	if (error && typeof error === "object" && "stderr" in error && typeof error.stderr === "string") {
 		const stderr = error.stderr.trim();
+		const stdout = "stdout" in error && typeof error.stdout === "string" ? error.stdout.trim().slice(0, 4e3) : void 0;
 		let parsed;
 		try {
 			parsed = JSON.parse(stderr.slice(stderr.indexOf("{")));
 		} catch {}
 		const code = parsed?.error?.code;
-		if (parsed?.error?.message) return new CliError(`${parsed.error.message}${code ? ` (${code})` : ""}`, code, exitCode);
-		if (stderr) return new CliError(stderr.slice(0, 2e3), Number(/\bHTTP (\d{3})\b/.exec(stderr)?.[1]) || void 0, exitCode);
+		if (parsed?.error?.message) return new CliError(`${parsed.error.message}${code ? ` (${code})` : ""}`, code, exitCode, stdout);
+		if (stderr) return new CliError(stderr.slice(0, 2e3), Number(/\bHTTP (\d{3})\b/.exec(stderr)?.[1]) || void 0, exitCode, stdout);
+		return new CliError(`${basename(program)} ${ended(error)}`, void 0, exitCode, stdout);
 	}
 	return new CliError(`${basename(program)} ${ended(error)}`, void 0, exitCode);
 }
@@ -585,8 +589,11 @@ const Config = s.object({
 	stateDir: absolute("Directory for the database, locks, worker shims, the agent's git configuration and, by default, the ticket directories.").default(defaultStateDir()),
 	promptMaxChars: s.number().min(LIMITS.promptMaxChars.min).max(LIMITS.promptMaxChars.max).step(1).default(1e5).description("Largest saved prompt configuration, in characters.").volatile(),
 	admissionContextMaxPages: s.number().min(LIMITS.admissionContextMaxPages.min).max(LIMITS.admissionContextMaxPages.max).step(1).default(10).description("Pages of thread context one assessment may read.").volatile(),
-	admissionContextTimeoutMs: s.number().min(LIMITS.admissionContextTimeoutMs.min).max(LIMITS.admissionContextTimeoutMs.max).step(1).default(15e3).description("Time limit of one context read during an assessment, in milliseconds.").volatile()
+	admissionContextTimeoutMs: s.number().min(LIMITS.admissionContextTimeoutMs.min).max(LIMITS.admissionContextTimeoutMs.max).step(1).default(15e3).description("Time limit of one context read during an assessment, in milliseconds.").volatile(),
+	notionSkillDir: s.string().pattern(/^(?:$|\/|[A-Za-z]:[\\/])/).default("").description("Directory of the notion-current-session skill, whose script pushes a worker Session to Notion. Absolute path; empty reads ~/.agents/skills/notion-current-session.")
 });
+/** Where the `notion-current-session` skill is when no configuration names it. */
+const DEFAULT_SKILL_DIR = () => join(homedir(), ".agents", "skills", "notion-current-session");
 const MOVED = {
 	repository: "on the GitHub Source",
 	branchPrefix: "in the prepare command of the Execution settings",
@@ -606,7 +613,8 @@ function machineOf(config) {
 		stateDir,
 		promptMaxChars,
 		admissionContextMaxPages,
-		admissionContextTimeoutMs
+		admissionContextTimeoutMs,
+		notionSkillDir: config.notionSkillDir.trim().replace(/[\\/]+$/, "") || DEFAULT_SKILL_DIR()
 	};
 }
 const GithubAccountsSchema = z.object({

@@ -5,7 +5,7 @@
  * the composer dock and the task canvas poll it. It also says what a batch close of a group would do (`batchCloseView`), which
  * the route that closes shows a person before anything ends.
  */
-import { latestAssignment, type Ticket, type TicketStage } from '../../core/index.ts'
+import { latestAssignment, latestReport, type Ticket, type TicketStage } from '../../core/index.ts'
 import type { CloseOutcome } from '../../core/tickets.ts'
 import { ticketLine } from '../../core/questions.ts'
 import type { Exchange, Todos } from '../sessions.ts'
@@ -89,6 +89,18 @@ export interface TaskView {
    * its Web UI, and the canvas reads it where the sidebar does (see `sessionStatusStore` in `client/provider.tsx`).
    */
   waiting?: boolean
+  /**
+   * The worker Session's pages in Notion, and when the dock pushed them: the ticket was archived and hidden since, and the
+   * card shows where to read it. A Session restored afterwards moves this to the ticket's `restored`.
+   */
+  archived?: { at: string; pages: number; notion: string[] }
+  /** The worker Session is in DSH's own archive set, so no list of ongoing Sessions shows it; archived from here or elsewhere. */
+  hidden?: true
+  /**
+   * The dock may archive the worker Session to Notion now: the ticket has one, its worker is idle, and its latest report is one a
+   * person acts on. A ticket without it says nothing of why, which its `live`, `sessionId` and `archived` already tell.
+   */
+  canArchive?: true
 }
 export interface TasksView {
   /** The main Session's id: the dock belongs to the conversation of that Session and no other. */
@@ -141,6 +153,21 @@ export interface TasksHost {
   children(): readonly ChildSession[]
   /** The main Session's latest exchanges, oldest first. */
   conversation(): readonly Exchange[]
+  /** Whether the Session is in DSH's own archive set, which hides it from every list of ongoing Sessions. */
+  archived?(sessionId: string): boolean
+}
+
+/**
+ * Why the worker Session of a ticket is not archived to Notion now, or undefined when it may be: its worker must have a Session
+ * (`none`), must not be writing it (`live`), and must have ended its turn with a report a person acts on (`report`) — ready,
+ * dropped, blocked or failed — never a progress report or a wait. A worker that still writes would archive half a turn.
+ */
+export type ArchiveRefusal = 'none' | 'live' | 'report'
+export function archiveRefusal(ticket: Ticket, live: boolean): ArchiveRefusal | undefined {
+  if (!ticket.assignments.some(assignment => assignment.startedAt)) return 'none'
+  if (live) return 'live'
+  const state = latestReport(ticket)?.state
+  return state === 'ready' || state === 'dropped' || state === 'blocked' || state === 'failed' ? undefined : 'report'
 }
 
 /**
@@ -165,7 +192,9 @@ export function tasksView(host: TasksHost): TasksView {
         ...'action' in summary ? { action: summary.action } : {}, ...'note' in summary ? { note: summary.note } : {},
         summary: summary.summary, sessionId: summary.sessionId, createdAt: summary.createdAt,
         ...startedAt ? { startedAt } : {}, updatedAt: summary.updatedAt, live: host.live(ticket),
-        ...todos ? { todos } : {}, ...tool ? { tool } : {}, ...waiting ? { waiting } : {} }
+        ...todos ? { todos } : {}, ...tool ? { tool } : {}, ...waiting ? { waiting } : {},
+        ...ticket.archived ? { archived: ticket.archived } : {}, ...host.archived?.(summary.sessionId) ? { hidden: true } : {},
+        ...!ticket.archived && !host.archived?.(summary.sessionId) && !archiveRefusal(ticket, host.live(ticket)) ? { canArchive: true } : {} }
     })
     .sort((one, other) => taskRank(one) - taskRank(other) || other.updatedAt.localeCompare(one.updatedAt))
   const buckets: Record<TaskBucket, number> = { failed: 0, answer: 0, review: 0, running: 0, queued: 0, idle: 0 }

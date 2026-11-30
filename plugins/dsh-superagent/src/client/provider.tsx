@@ -154,8 +154,13 @@ export const messages = (t: T): ApiMessages => ({
   offline: t('offline'), notRunning: t('hostNotRunning'), serverError: status => t('serverError', { status }),
     requestFailed: status => t('requestFailed', { status }),
   setup: problem => problem.values.output ? `${setupText(t, problem)}\n${problem.values.output}` : setupText(t, problem),
-  // A refusal names a prompt part by its label.
-  user: ({ code, values }) => t(`userError.${code}`, values.part ? { ...values, part: valueLabel(t, 'promptPart', values.part) } : values),
+  // A refusal names a prompt part by its label, and what keeps Notion away in its own words.
+  user: ({ code, values }) => {
+    const named = { ...values }
+    if (values.part) named.part = valueLabel(t, 'promptPart', values.part)
+    if (code === 'archiveUnavailable' && values.problem) named.problem = valueLabel(t, 'archiveProblem', values.problem)
+    return t(`userError.${code}`, named)
+  },
 })
 function Toast({ text, onDone, holdMs = 3000 }: { text: string; onDone: () => void; holdMs?: number }) {
   const done = useRef(onDone)
