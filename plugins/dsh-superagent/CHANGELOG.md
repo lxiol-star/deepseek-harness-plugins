@@ -15,7 +15,7 @@
 - **中英同步**：新增 `dock.close*` / `dock.closed*` 共 24 个键；`tests/locales.spec.ts` 校验占位符一致。
 - **没动 `client.css`**：复用 `Modal` / `Button` / `SegmentedControl` / `Tag` / `KeyValues`，组标题行与预览列表用少量内联 style（沿用 M4 的先例）。
 - 已知限制：单张关闭的对话框只能给通用提示「worker 还没读到的消息会被丢弃」，具体数字要等响应（`unreadDropped`）才知道——`TaskView` 没带 `undelivered` 数，本版不改 `GET tasks` 的契约。
-- **主会话工具的字符预算**（`tests/model-surface.spec.ts`）：60,500 → 60,800。新工具的固定成本 ≈320（name 25 + 参数 JSON 252 + 包装 40），加它之前的剩余额度只有 ≈326——描述写成 0 字都顶格，所以这次提额走的是棘轮自己注释里立的规矩（"a capability the model cannot reach otherwise"）：没有 `orchestrator_ticket_close`，主会话只能用 `dismiss` 把做完工单记成「人工停止」。核实过表面没有别的增长：与 base 逐一对比，只多了这一个工具（描述 230 字符），且只有 `orchestrator_ticket_dismiss` 的描述变长（102 → 148，指向 `close` 的那句话）；prompts / skills / 其余描述一字未动。worker 预算 40,500 不变。
+- **主会话工具的字符预算**（`tests/model-surface.spec.ts`）：60,500 → 60,800。新工具的固定成本 ≈320（name 25 + 参数 JSON 252 + 包装 40），加它之前的剩余额度只有 ≈331——描述写成 0 字都顶格，所以这次提额走的是棘轮自己注释里立的规矩（"a capability the model cannot reach otherwise"）：没有 `orchestrator_ticket_close`，主会话只能用 `dismiss` 把做完工单记成「人工停止」。核实过表面没有别的增长：与 base 逐一对比，只多了这一个工具（描述 227 字符），且只有 `orchestrator_ticket_dismiss` 的描述变长（99 → 144，指向 `close` 的那句话）；prompts / skills / 其余描述一字未动。worker 预算 40,500 不变。
 
 ## 0.2.23 — 2026-11-30
 
