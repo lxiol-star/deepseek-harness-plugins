@@ -178,10 +178,11 @@ function serve(runtime: Partial<Record<keyof HttpHost, unknown>>) {
 it('carries the workspace tower missions with the tickets, and still answers when the tower cannot be read', async () => {
   const missions = [{ id: 'M1', title: 'fix the parser', status: 'active', kind: 'build', branch: 'feat/parser', live: true,
     tasks: { done: 1, total: 2 }, blockers: 0 }]
-  // The route reads the main Session through six readers besides the tickets, so the host stands in for all of them.
+  // The route reads the main Session through seven readers besides the tickets, so the host stands in for all of them.
   const base = { masterId: 'master', store: { tickets: { open: () => [] }, settings: () => ({ paused: false,
     executor: { maxWorkers: 2 } }) }, sessions: { active: () => false, waiting: () => false, todoList: () => undefined,
-    toolNow: () => undefined, children: () => [], conversation: () => [] }, executor: { running: () => false } }
+    toolNow: () => undefined, children: () => [], conversation: () => [] }, executor: { running: () => false },
+    archive: { archivedSessionIds: () => [] } }
   const withTower = await serve({ ...base, tower: async () => ({ workspace: '/workspace', missions }) })('GET', 'tasks')
   expect(withTower.body.tower).toEqual({ workspace: '/workspace', missions })
   // A tower whose state cannot be read costs the missions, never the ticket list.
@@ -200,15 +201,18 @@ it('answers the task list from the store, the executor and the sessions, and car
     sessions: { active: () => false, todoList: () => undefined, toolNow: (id: string) => id === 'worker-abc' ? { name: 'bash', since: 'now' } : undefined,
       waiting: (id: string) => id === 'worker-abc',
       children: () => [{ id: 'child-a', parentId: 'master', title: '读者', origin: 'subagent', live: true }],
-      conversation: () => [], ask } })
+      conversation: () => [], ask },
+    archive: { archivedSessionIds: () => [] } })
   const read = await call('GET', 'tasks')
   expect(read.status).toBe(200)
   // What the worker's Session says comes from the sessions, as its running state comes from the executor.
   expect(read.body).toMatchObject({ masterId: 'master', active: false, paused: true, maxWorkers: 3, running: 1, awaiting: 1, total: 2,
-    // The report left for review reads before the worker that runs, each in its group.
-    tasks: [{ id: 'def', title: '补测试', bucket: 'review', live: false, sessionId: 'worker-def' },
+    // The report left for review reads before the worker that runs, each in its group; its worker is idle and settled its turn,
+    // so the dock may archive its Session, which the running worker's may not be.
+    tasks: [{ id: 'def', title: '补测试', bucket: 'review', live: false, sessionId: 'worker-def', canArchive: true },
       { id: 'abc', title: '修复登录', bucket: 'running', live: true, sessionId: 'worker-abc', tool: { name: 'bash', since: 'now' }, waiting: true }],
     children: [{ id: 'child-a', parentId: 'master', title: '读者', origin: 'subagent', live: true }], conversation: [] })
+  expect((read.body.tasks as { canArchive?: true }[])[1]).not.toHaveProperty('canArchive')
   // The groups are counted as the list is grouped: each count is the number of tasks of that group, an empty group included.
   expect(read.body.buckets).toEqual({ failed: 0, answer: 0, review: 1, running: 1, queued: 0, idle: 0 })
   const tasks = read.body.tasks as { bucket: string }[]

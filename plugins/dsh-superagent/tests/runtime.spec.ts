@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { delimiter, join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi, type Mock } from 'vitest'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { renderPrompt } from '@deepseek-ai/dsh-system-prompt'
 import { Runtime } from '../src/app/runtime.ts'
@@ -77,6 +77,10 @@ async function receive(trigger: Trigger, target = runtime) {
   return result
 }
 let services: Record<string, unknown>
+/** DSH's Workspace registry as the fixture provides it, with the archive set a test may put a Session in. */
+let workspaceRegistry: { create: (cwd: string) => Promise<{ id: string }>; archiveSession: Mock<(id: string) => Promise<void>>;
+  unarchiveSession: Mock<(id: string) => Promise<void>>; readonly archivedSessionIds: string[] }
+let archivedSessions: Set<string>
 /** DSH's job registry the Runtime's Executor reads its workers' shell jobs from. */
 let jobs: ReturnType<typeof jobRegistry>
 /** What worker commands of the startup checks print, by argv; an Error makes the command fail with its message. */
@@ -221,7 +225,13 @@ beforeEach(async () => {
     inspect: vi.fn(async () => ({ events: [] })),
   }
   jobs = jobRegistry()
-  services = { agents, llm: { resolveCallConfig: vi.fn(async value => value) }, sessionController: controller, sessionPersistence: { flush: vi.fn(async () => {}), open: vi.fn(async () => ({ read: async () => ({ events: [] }), [Symbol.asyncDispose]: async () => {} })) }, workspaceRegistry: { create: async (cwd: string) => ({ id: cwd }) }, permissionPresets: { set: () => {} }, subprocess, webServer: { host: '127.0.0.1', port: 3082, register: (route: { handler: HttpHandler }) => { http = route.handler; return () => {} } }, jobs: jobs.service }
+  // The Workspace registry a host provides: `create` answers as DSH does, by the directory it was given, and the archive set is
+  // what a Session's archive writes, a restore clears, and `Sessions.ensure` reads before it reuses a Session.
+  archivedSessions = new Set<string>()
+  workspaceRegistry = { create: async (cwd: string) => ({ id: cwd }),
+    archiveSession: vi.fn(async (id: string) => { archivedSessions.add(id) }), unarchiveSession: vi.fn(async (id: string) => { archivedSessions.delete(id) }),
+    get archivedSessionIds() { return [...archivedSessions] } }
+  services = { agents, llm: { resolveCallConfig: vi.fn(async value => value) }, sessionController: controller, sessionPersistence: { flush: vi.fn(async () => {}), open: vi.fn(async () => ({ read: async () => ({ events: [] }), [Symbol.asyncDispose]: async () => {} })) }, workspaceRegistry, permissionPresets: { set: () => {} }, subprocess, webServer: { host: '127.0.0.1', port: 3082, register: (route: { handler: HttpHandler }) => { http = route.handler; return () => {} } }, jobs: jobs.service }
   for (const [name, service] of Object.entries(services)) ctx.reflect.provide(name, service)
   for (const cli of [AGENT(), OTHER(), BOT()]) writeFileSync(cli, '#!/bin/sh\n', { mode: 0o755 })
   const store = new Store(join(directory, 'orchestrator.sqlite')); seed(store); store.close()
@@ -2103,5 +2113,47 @@ describe('closing tickets as completed, one at a time or a group after a preview
     expect(after.buckets.queued).toBe(0)
     expect(after.tasks).toHaveLength(3)
     expect(after.tasks.every(task => task.bucket === 'running')).toBe(true)
+  })
+})
+
+describe('a Session in DSH\'s archive set', () => {
+  const ctx = () => (runtime as unknown as { ctx: Context }).ctx
+  it('is brought back before a worker uses it again, and what was archived moves to the ticket\'s history', async () => {
+    const opened = await acceptedTicket(feishu('91', '@bot 修一下归档后的唤醒'), 'fix-91')
+    // The dock archived and hid the Session: DSH's archive set holds it, and the ticket said where its pages are.
+    await workspaceRegistry.archiveSession(opened.sessionId)
+    runtime.store.tickets.save({ ...runtime.store.tickets.get(opened.ticket.id)!, archived: { at: new Date().toISOString(), pages: 2,
+      notion: ['https://www.notion.so/page-91-1', 'https://www.notion.so/page-91-2'] } })
+    // A Session that is not archived is reused as it is: the main Session's is not, and nothing is restored for it.
+    workspaceRegistry.unarchiveSession.mockClear()
+    await runtime.sessions.ensure(runtime.masterId, directory, 'main', 'orchestrator')
+    expect(workspaceRegistry.unarchiveSession).not.toHaveBeenCalled()
+    // The worker's is restored first — DSH blocks the steps of an archived Session until it is — and the ticket forgets the
+    // archive but keeps its pages in its history.
+    await runtime.sessions.ensure(opened.sessionId, directory, '任务 91', 'worker')
+    expect(workspaceRegistry.unarchiveSession).toHaveBeenCalledExactlyOnceWith(opened.sessionId)
+    expect(workspaceRegistry.archivedSessionIds).not.toContain(opened.sessionId)
+    const stored = runtime.store.tickets.get(opened.ticket.id)!
+    expect(stored.archived).toBeUndefined()
+    expect(stored.restored).toEqual([{ at: expect.any(String), pages: 2, notion: ['https://www.notion.so/page-91-1', 'https://www.notion.so/page-91-2'],
+      restoredAt: expect.any(String) }])
+    // Reused once more, it is a Session like any other.
+    workspaceRegistry.unarchiveSession.mockClear()
+    await runtime.sessions.ensure(opened.sessionId, directory, '任务 91', 'worker')
+    expect(workspaceRegistry.unarchiveSession).not.toHaveBeenCalled()
+    expect(runtime.store.tickets.get(opened.ticket.id)!.restored).toHaveLength(1)
+  })
+
+  it('is left as a person put it when it is the main Session, and said of in the log', async () => {
+    archivedSessions.add(runtime.masterId)
+    const warn = vi.spyOn(ctx().logger, 'warn').mockImplementation(() => {})
+    try {
+      await runtime.sessions.ensure(runtime.masterId, directory, 'main', 'orchestrator')
+      expect(workspaceRegistry.unarchiveSession).not.toHaveBeenCalled()
+      expect(workspaceRegistry.archivedSessionIds).toEqual([runtime.masterId])
+      expect(warn).toHaveBeenCalledTimes(1)
+      // Said in the log's own words, with the Session named.
+      expect(warn.mock.calls[0]).toEqual(['dsh-superagent: Session %s is archived and is left so; DSH blocks its steps until a person restores it', runtime.masterId])
+    } finally { warn.mockRestore() }
   })
 })

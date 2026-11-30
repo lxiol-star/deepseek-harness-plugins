@@ -12,11 +12,13 @@ declare const Config: s<Schemastery.ObjectS<NoInfer<{
   promptMaxChars: s<number, number, "volatile-defined">;
   admissionContextMaxPages: s<number, number, "volatile-defined">;
   admissionContextTimeoutMs: s<number, number, "volatile-defined">;
+  notionSkillDir: s<string, string, "defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
   stateDir: s<string, string, "defined">;
   promptMaxChars: s<number, number, "volatile-defined">;
   admissionContextMaxPages: s<number, number, "volatile-defined">;
   admissionContextTimeoutMs: s<number, number, "volatile-defined">;
+  notionSkillDir: s<string, string, "defined">;
 }>>, "plain">;
 type DeploymentConfig = ReturnType<typeof Config>;
 interface Machine {
@@ -24,6 +26,8 @@ interface Machine {
   promptMaxChars: Volatile<number>;
   admissionContextMaxPages: Volatile<number>;
   admissionContextTimeoutMs: Volatile<number>;
+  /** Where the `notion-current-session` skill is: the configured directory, else where agents keep it by default. */
+  notionSkillDir: string;
 }
 interface Deployment extends Machine {
   repository: string;
@@ -456,6 +460,22 @@ interface Ticket {
   follows?: Follow[];
   /** People's questions the worker answered, whose answers the main Session may send. */
   answers?: string[];
+  /**
+   * A person archived the worker Session to Notion and the dock hid it: when, how many pages, and where they are. An older
+   * record or a ticket never archived has none, and a Session restored since moved its record to `restored`.
+   */
+  archived?: {
+    at: string;
+    pages: number;
+    notion: string[];
+  };
+  /** Worker Sessions archived to Notion before and restored since, oldest first: their pages stay in Notion. */
+  restored?: {
+    at: string;
+    pages: number;
+    notion: string[];
+    restoredAt: string;
+  }[];
   createdAt: string;
   updatedAt: string;
   /** The Triggers it was accepted from: the one that started it, and the batch its Eval held. */

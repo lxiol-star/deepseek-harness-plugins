@@ -29,6 +29,7 @@ import { evalsHealth } from './views/overview.ts'
 import { TextCache } from './cache.ts'
 import { Effects } from './effects.ts'
 import { Prompts } from './prompts.ts'
+import { PAGE_DIR, sessionsRoot } from './archive.ts'
 import { registerHttp, type HttpHost } from './http.ts'
 import type { LinkTarget } from './views/records.ts'
 import { candidateCard, repliedTo, sourceLink, type LinkHost } from './links.ts'
@@ -226,14 +227,22 @@ export class Runtime extends Service implements SourceHost {
   }
   private httpHost(): HttpHost {
     const runtime = this
-    const { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, setup, passes } = this
+    const { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, setup, passes, commands } = this
     return { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks,
       get deployment() { return setup.deployment },
       get setupProblem() { return setup.problem }, get feishuProblem() { return setup.feishuProblem },
       configured: () => setup.configured(), links: () => runtime.links(), ticketEnvironment: ticket => runtime.ticketEnvironment(ticket),
       checkSetup: () => { setup.check() }, requestPass: () => { passes.request() }, models: () => this.ctx.sessionController.modelCatalog(),
       // A tower keeps its plan inside the workspace its main Session runs in; no tower there means no file, and no reading.
-      tower: () => readTowerMissions(runtime.masterWorkdir(), sessionId => runtime.sessions.active(sessionId as SessionId)) }
+      tower: () => readTowerMissions(runtime.masterWorkdir(), sessionId => runtime.sessions.active(sessionId as SessionId)),
+      // Archiving a worker Session reads the logs DSH keeps and uses the archive DSH keeps; the skill's script and `ntn` are the
+      // two programs it runs, through the one Commands every subprocess of this plugin goes through.
+      archive: {
+        commands, sessionsRoot: sessionsRoot(), tmpDir: PAGE_DIR, skillDir: machine.notionSkillDir,
+        archiveSession: async id => { await this.ctx.workspaceRegistry.archiveSession(id as SessionId) },
+        unarchiveSession: async id => { await this.ctx.workspaceRegistry.unarchiveSession(id as SessionId) },
+        archivedSessionIds: () => this.ctx.workspaceRegistry.archivedSessionIds.map(String),
+      } }
   }
   /** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */
   stop(): Promise<void> { return this.stopping ??= this.shutdown() }

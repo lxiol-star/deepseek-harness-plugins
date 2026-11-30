@@ -299,6 +299,13 @@ export interface Ticket {
   follows?: Follow[]
   /** People's questions the worker answered, whose answers the main Session may send. */
   answers?: string[]
+  /**
+   * A person archived the worker Session to Notion and the dock hid it: when, how many pages, and where they are. An older
+   * record or a ticket never archived has none, and a Session restored since moved its record to `restored`.
+   */
+  archived?: { at: string; pages: number; notion: string[] }
+  /** Worker Sessions archived to Notion before and restored since, oldest first: their pages stay in Notion. */
+  restored?: { at: string; pages: number; notion: string[]; restoredAt: string }[]
   createdAt: string
   updatedAt: string
   /** The Triggers it was accepted from: the one that started it, and the batch its Eval held. */

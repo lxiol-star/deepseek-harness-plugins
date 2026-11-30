@@ -31,10 +31,16 @@ import { settingsView } from './views/settings.ts'
 import { sourcesStatus, type SetupState } from './views/sources.ts'
 import { decisionList, search, threadDetail, threadList } from './views/threads.ts'
 import { executorLoad, ticketDetail, ticketList } from './views/tickets.ts'
-import { ASK_MAX, BATCH_OUTCOME, TASK_BUCKETS, batchCloseView, operatorQuestion, tasksView, type BatchBucket, type TasksHost } from './views/tasks.ts'
+import { ASK_MAX, BATCH_OUTCOME, TASK_BUCKETS, archiveRefusal, batchCloseView, operatorQuestion, tasksView, type BatchBucket, type TasksHost } from './views/tasks.ts'
+import {
+  ARCHIVE_MAX_TICKETS, ARCHIVE_PREVIEW_MS, archiveStatus, archiveTarget, confirmArchive, planTicket, unarchiveTicket,
+  type ArchiveHost, type ArchivePlan, type ArchiveSkip,
+} from './archive.ts'
 
 export interface HttpHost {
   readonly store: Store
+  /** Archives a ticket's worker Session to Notion and hides it; see `archive.ts`. */
+  readonly archive: ArchiveHost
   /** Feishu message links resolved since startup, used by search to match AppLink URLs. */
   readonly sourceLinks: Pick<TextCache, 'entries'>
   readonly sources: SourceRegistry
@@ -163,6 +169,11 @@ const ClosePreviewBody = z.object({ buckets: z.array(z.enum(TASK_BUCKETS)).min(1
 const CloseConfirmBody = z.object({ token: z.string().min(1) }).strict()
 /** How long a batch close's preview stays confirmable: the list it showed is the list that closes, and a stale list misleads. */
 const CLOSE_PREVIEW_TTL = 5 * 60 * 1000
+const ArchivePreviewBody = z.object({ ticketIds: z.array(z.string().min(1)).min(1).max(ARCHIVE_MAX_TICKETS) }).strict()
+const ArchiveConfirmBody = z.object({ token: z.string().min(1) }).strict()
+const UnarchiveBody = z.object({ ticket_id: z.string().min(1) }).strict()
+/** How long the answer on whether Notion can be reached stands: `ntn` is asked again after it, and at every preview whatever it said. */
+const ARCHIVE_STATUS_TTL = 60 * 1000
 
 /**
  * The tower missions of this workspace, folded into the task list only when a tower actually ran in it. A canvas that cannot read
@@ -184,7 +195,8 @@ function taskHost(runtime: HttpHost): TasksHost {
     maxWorkers: runtime.store.settings().executor.maxWorkers, openTickets: () => runtime.store.tickets.open(),
     live: ticket => runtime.executor.running(ticket), waiting: sessionId => runtime.sessions.waiting(sessionId),
     todos: sessionId => runtime.sessions.todoList(sessionId), tool: sessionId => runtime.sessions.toolNow(sessionId),
-    children: () => runtime.sessions.children(), conversation: () => runtime.sessions.conversation() }
+    children: () => runtime.sessions.children(), conversation: () => runtime.sessions.conversation(),
+    archived: sessionId => runtime.archive.archivedSessionIds().includes(sessionId) }
 }
 
 function routes(runtime: HttpHost): Routes {
@@ -194,10 +206,21 @@ function routes(runtime: HttpHost): Routes {
   // Each batch close's preview by its token: the tickets it showed, the groups they were in, the outcome, and until when it may be
   // confirmed. A confirm takes its token, so it confirms once; what expired is forgotten as the next preview or confirm comes.
   const previews = new Map<string, { outcome: CloseOutcome; buckets: Set<string>; ids: string[]; expires: number }>()
+  // Each archive preview by its token, under the same rules: the pages it showed stay in memory — a page with a
+  // credential-shaped line is never written anywhere — and until when it may be confirmed.
+  const archivePreviews = new Map<string, { plan: ArchivePlan; expires: number }>()
   const livePreviews = () => {
     const now = Date.now()
-    for (const [token, preview] of previews) if (preview.expires <= now) previews.delete(token)
+    for (const table of [previews, archivePreviews]) for (const [token, preview] of table) if (preview.expires <= now) table.delete(token)
     return previews
+  }
+  const liveArchives = () => { livePreviews(); return archivePreviews }
+  // What `ntn` last said, for a moment: the dock asks as a card's menu opens, and `ntn` is not run more often than that. A
+  // preview asks anew.
+  let reachable: { at: number; answer: Promise<Awaited<ReturnType<typeof archiveStatus>>> } | undefined
+  const archiveReachable = (fresh: boolean) => {
+    if (fresh || !reachable || Date.now() - reachable.at > ARCHIVE_STATUS_TTL) reachable = { at: Date.now(), answer: archiveStatus(runtime.archive) }
+    return reachable.answer
   }
   return {
     'GET state': () => stateView(runtime),
@@ -316,6 +339,51 @@ function routes(runtime: HttpHost): Routes {
       }
       if (result.closed.length) runtime.requestPass()
       return result
+    },
+    'GET archive/status': () => archiveReachable(false),
+    // The first step of an archive: render each ticket's worker Session, scan it here, and hold the pages under a token. Nothing
+    // is written and nothing leaves the machine. The main Session is never a target, nor anything that is not a ticket's worker.
+    'POST tickets/archive/preview': async ({ body }) => {
+      const { ticketIds } = ArchivePreviewBody.parse(await body())
+      for (const id of ticketIds) archiveTarget(id, runtime.masterId)
+      const tickets = [...new Set(ticketIds)].map(id => store.tickets.get(ticket(id))!)
+      const status = await archiveReachable(true)
+      if (!status.available) throw new UserError('archiveUnavailable', { problem: status.problem })
+      const planned = tickets.map(item => planTicket(runtime.archive, item, runtime.executor.running(item), new Date()))
+      const shown = planned.map(item => item.view)
+      // A credential-shaped line is where it stops: the person sees which lines, and gets nothing to confirm. There is no
+      // "send anyway", and no other way out.
+      if (shown.some(item => item.warnings.some(warning => warning.kind === 'secret'))) return { state: 'blocked', tickets: shown }
+      const token = randomBytes(16).toString('hex')
+      liveArchives().set(token, { plan: { tickets: planned.map(item => item.plan) }, expires: Date.now() + ARCHIVE_PREVIEW_MS })
+      return { state: 'ready', token, expires: Date.now() + ARCHIVE_PREVIEW_MS, tickets: shown }
+    },
+    // The second step: the token names the pages that were shown, and only those are pushed. A ticket whose worker came to run
+    // or to report again since is left alone and named, since the person confirmed what stood still, not what it turned into.
+    'POST tickets/archive/confirm': async ({ body }) => {
+      const { token } = ArchiveConfirmBody.parse(await body())
+      const preview = liveArchives().get(token)
+      if (!preview) throw new UserError('archivePreviewExpired')
+      archivePreviews.delete(token)
+      return confirmArchive(runtime.archive, preview.plan, () => new Date(), (id, archived) => {
+        const current = store.tickets.get(id)
+        if (current) store.tickets.save({ ...current, archived, updatedAt: archived.at })
+      }, id => {
+        const current = store.tickets.get(id)
+        if (!current) return 'gone'
+        const refusal = archiveRefusal(current, runtime.executor.running(current))
+        return refusal === undefined ? undefined : refusal === 'live' ? 'running' : 'unsettled'
+      })
+    },
+    // A person changes their mind: the worker Session is back in the lists, and what was archived moves to the ticket's history.
+    'POST tickets/unarchive': async ({ body }) => {
+      const { ticket_id } = UnarchiveBody.parse(await body())
+      const sessionId = archiveTarget(ticket_id, runtime.masterId)
+      const current = store.tickets.get(ticket_id)
+      if (!current) throw new RouteError(404, 'Ticket not found')
+      if (!current.archived && !runtime.archive.archivedSessionIds().includes(sessionId)) throw new UserError('archiveNotArchived', { ticket: ticket_id })
+      store.tickets.save(await unarchiveTicket(runtime.archive, current, new Date()))
+      return { ticket_id, restored: true }
     },
     'POST executor/pause': async ({ body }) => runtime.settings.pause(z.object({ paused: z.boolean() }).parse(await body()).paused, 'panel'),
     'PUT settings/:block': async ({ params, body }) => {

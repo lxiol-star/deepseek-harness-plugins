@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.25 — 2026-11-30
+
+任务条能把一张工单的执行器会话归档到 Notion，然后把会话从列表里隐藏。参照 session-board 的「归档并隐藏」，发送走 `notion-current-session` 技能的 `scripts/session_push.py`：那个脚本不渲染、不判断，只做凭据门控（exit 4）和推送。本版写的是脚本周围的一切——读 transcript、渲染、本地预扫、两段式确认、批量语义、DSH 原生归档与恢复。
+
+- **只归档执行器会话，只归档停下来的**（`archiveRefusal`，`src/app/views/tasks.ts`）：`!live` 且最新 report ∈ {ready, dropped, blocked, failed}；没有执行器会话（`archiveNoWorker`）、仍在写（`archiveLive`）、这一轮没结束（`archiveUnsettled`）一律按 code 拒绝。对主会话 id、或任何算出来不带 `worker-` 前缀的 id 发起 → `archiveMainSession`。没有加主会话工具：归档是人的操作，模型预算 60,800 / 40,500 不动。
+- **`src/app/archive.ts`**（新）：
+  - 读 transcript：`$DSH_HOME/sessions/*/<worker-id>/session.v4.jsonl.zstd`，按「目录名 = 会话 id」精确查找并核对首行 id（不猜项目编码），多份取最新；Node 内置 `zlib.zstdDecompressSync`；解不开、首行不是本会话 → `archiveUnreadable`；末尾撕裂的行计数后跳过。**只读**：不删、不改、不移动。
+  - `renderSessionMarkdown`：照 SKILL §2——H1 `# 会话原文 · dsh · <worker-id>` + 四行元信息（工具/项目、来源、归档时间、渲染口径）+ `---`；条目 `## 👤 用户 / 🤖 助手 / 🛠 工具 · <本地时间>`，工具条目 = 名称+参数摘要 + `结果：`。单条按**字节**截断 user 800 / assistant 550 / tool desc 70 + result 100（字符边界，`…` 标记）；控制记录 / 快照 / reasoning 不收录。仍超则按 turn 拆页，每页 ≤150KB（第 2 页起 H1 带 `-p<n>` 后缀，各页是独立的 Notion 页、同 slug 幂等更新）；单轮自己就超页的在条目间切。
+  - `scanSecrets`：把 `session_push.py` 第 29-40 行的 8 条高置信正则 + 通用「赋值」正则 + 占位符白名单**复制**进来（不调 Python 来预扫），行号口径同 `str.splitlines()`；只报行号与规则名，命中的文本不出模块。脚本是 Python，`\b` / `\s` 认全 Unicode，而 JavaScript 的只认 ASCII——`是sk-…`（紧贴汉字）在脚本那里不算命中，这里也照 Python 的 `\w` / `\s` 集合写成 lookaround 和字符类，两边口径一致：拿脚本的 `scan()` 逐行对过 411 种形状（命中 / 擦边 / CRLF / 汉字相邻），**命中完全相同、顺序相同**。
+  - `pushPage`：用 `Commands` 跑 `/usr/bin/python3 <skill>/scripts/session_push.py /tmp/notion-session-<workerId>[-<n>].md`（0600；推完即删，成败都删）；exit 4 → `gated`（带脚本打印的 `L<行> [规则]`），其他 → `error`。不重试、不改道。
+  - `archiveStatus`：技能脚本在 + `ntn auth token` 成功；**不自动登录**（`ntn login` 从不被运行），token 用完即弃、不进日志。结果缓存 60 秒，每次预览必新查。
+- **HTTP**（`src/app/http.ts`，契约 `src/app/api.ts`；同源校验沿用 `sameOrigin()`）：
+  - `GET archive/status` → `{ available: true, skill }` | `{ available: false, problem: 'skill-missing' | 'ntn-missing' | 'ntn-logged-out', detail }`。
+  - `POST tickets/archive/preview` `{ ticketIds }` → `{ state: 'ready', token, expires, tickets: [{ id, title, sessionId, pages, bytes, warnings }] }`。**命中凭据** → `{ state: 'blocked', tickets }`：**不发 token**、`session_push.py` 未被运行、页面不落 `/tmp`（渲染页只留在进程内的 token 记录里）。`warnings` 是结构化的：`secret{page,line,name}` / `intranet{count}` / `path{count}` / `clipped` / `split` / `log` / `copies`；内网地址与绝对路径只提示、不拦截（技能只门控凭据）。
+  - `POST tickets/archive/confirm` `{ token }` → `{ state: 'archived' | 'failed' | 'failed-gated', tickets: [{ id, state, pages, notion[], hidden, reason?, skipped?, gated? }] }`。token 32 位 hex、5 分钟、只能用一次；confirm 时复核资格（`skipped: 'running' | 'unsettled' | 'gone'`，跳过它、整批继续）。逐页推送：**任一页 exit 4 → 整批立刻中止、`failed-gated`**；其他失败 → `failed`；已推上去的页保留（幂等可重推）；**一张工单自己的全部页成功后**才调 `workspaceRegistry.archiveSession(id)`（DSH 原生归档集，与客户端归档写的是同一份，不带 `stopActivity`，有活动就拒绝并报原因）并写 `ticket.archived = { at, pages, notion }`。失败不归档、不写记录。
+  - `POST tickets/unarchive` `{ ticket_id }` → `workspaceRegistry.unarchiveSession` + `archived` 移入 `restored[]`（Notion 页保留不删）。从别处归档、工单没记录的会话也能恢复。
+- **`Ticket.archived?` / `Ticket.restored?`**（`src/core/model.ts`）：JSON 列里的可选键，不改 schema 版本；老数据无此键即「未归档」。恢复时 `archived` 挪到 `restored` 末尾并记 `restoredAt`——Notion URL 不丢，「曾经归档过」可追溯。
+- **`ArchivedSessionGate` 的坑与修法**（`Sessions.ensure`，`src/app/sessions.ts`）：DSH 的 `ArchivedSessionGate` 规定已归档会话（含子代理后代）在恢复前不得跑模型步，迟到的唤醒会以 blocked 结束且不发请求——所以归档过的 failed 工单被 retry / 新输入唤醒时会卡死，而且会话还藏着（这个缺口在 `workspaces` 归档工具下本来就在）。现在 `ensure` 复用 `worker-*` 会话前先查**宿主的** `archivedSessionIds`，在集合里就先 `unarchiveSession`，再清 `archived` → `restored`。**主会话不自动恢复**（那是人的明确意图），只 `logger.warn`。判定以宿主归档集为准，不以 `ticket.archived` 为准。M5 的 `close()` 不动：关闭既不归档也不恢复。
+- **任务条**（`src/client/dock.tsx`）：`⋯` 改成真菜单（`role="menu"`：打开时焦点落在第一项，↑↓ 在条目间移动并环绕，Enter 选中，Esc 关闭并把焦点还回按钮，外点关闭）：「关闭工单…」（`aria-haspopup="dialog"`，打开的仍是 0.2.24 那个对话框，一字未改）+「归档执行器会话到 Notion」（不可用时灰掉，`title` 写明原因：执行器在跑 / 这一轮没结束 / 没有会话 / 找不到技能 / ntn 没装 / ntn 未登录）；已归档或已隐藏的卡显示「取消归档（恢复会话显示）」。归档对话框两段式：预览（每张工单的页数、字节、warnings；凭据命中时只有「关闭」）→ 确认（token）→ 结果（每页的 Notion 链接 / 门控行号 / 失败原因）。关闭对话框里对可归档的工单多一个勾选「同时归档执行器会话到 Notion」：勾上后先走归档的预览与确认，**全部页成功才关单**；门控拦下时可「返回」或「仅关闭工单」。归档成功的卡显示「已归档到 Notion」+ 每页链接（新标签页、`noopener noreferrer`）。`TaskView` 新增可选键 `canArchive` / `archived` / `hidden`，只在对应情形出现。
+- **配置** `notionSkillDir`（`src/deployment.ts`）：技能目录，绝对路径；留空读 `~/.agents/skills/notion-current-session`。
+- **`CliError` 多一个可选 `stdout`**（`src/infra/commands.ts`）：技能脚本把阻断原因打在 stdout 上，之前失败时会丢。
+- **中英同步**：新增 `dock.*` / `archiveProblem.*` 53 个键 + `USER_ERRORS` 9 个 `archive*` code（`tests/locales.spec.ts` 校验占位符一致）；`dock.closeTicket`（原 `⋯` 的标签）随菜单不再使用，删去。
+- 测试：`tests/archive.spec.ts` 36 例——H1 与元信息、按字节截断、按轮拆页、zstd 直读与首行核对、凭据扫描与脚本同口径（含 Unicode 边界）、预览即停且 `session_push.py` 未被调用、exit 4 → `failed-gated` 且 `archiveSession` 未被调用、多页第 2 页失败 → 第 1 页保留整批失败不归档、全部成功 → 归档 + `archived`、live / 未结束 / 没有会话 / 主会话被拒、unavailable 不自动登录、unarchive、预览过期；`tests/dock.spec.tsx` +10（菜单与键盘、灰掉的原因、归档两段式、门控与失败、关闭对话框的勾选、卡片链接与取消归档）；`tests/runtime.spec.ts` +2（gate 修复：worker 恢复并留痕、未归档不多调、主会话不恢复只 warn）；`tests/deployment.spec.ts` +1。全量 68 文件 / 1358 例。
+- 边界：transcript 只读；不把 ntn token、凭据、内网地址写进任何会提交的文件（测试里的 key 形状与内网 IP 都是运行时拼出来的）；测试不调真实 Notion API（`Commands` 全程是 spy）；没有在 worktree 里跑过真实的 `session_push.py`。
+
 ## 0.2.24 — 2026-11-30
 
 做完的工单有了正式的出口。此前 `dismiss()` 对一切未结束工单一律 `end(id, 'human', 'stopped', …, 'dismissed')`：worker 已报 `ready`、等人验收的工单被「清除」后，审计上写着「人工停止」。而 `dismissed` 的语义是「这条记录不该存在」，会连历史一起藏。`Tickets.end()` 才是正规出口，`TicketOutcome` 本来就有 `'completed'`，但它有副作用——`letGo()` 丢弃 worker 没读的消息、清 `attention` / `delivery`——所以「做完了」该走 end，而批量关之前必须让人看见会丢什么。

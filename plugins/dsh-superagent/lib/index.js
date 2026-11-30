@@ -1,18 +1,20 @@
-import { A as followupOwners, B as ticketOutcome, C as writeEnvironment, D as SetupError, F as reached, I as readUntil, L as runningAssignment, M as latestAssignment, N as latestReport, O as LIMITS, P as liveTicket, R as settled, S as workerBin, T as Commands, V as waitsForPerson, _ as runAsWorker, b as verifyEnvironment, d as resolveDeployment, f as resolveFeishuBot, g as applyEnvironment, h as agentVariables, j as isoTime, k as key, l as SETUP_FIELDS, m as WORKER_COMMANDS, o as Config, p as workerProbe, u as machineOf, v as seedRepository, x as withoutDirectory, y as verifyDirectory, z as threadKey } from "./poll-lz5sA8a_.js";
+import { A as followupOwners, B as ticketOutcome, C as writeEnvironment, D as SetupError, F as reached, I as readUntil, L as runningAssignment, M as latestAssignment, N as latestReport, O as LIMITS, P as liveTicket, R as settled, S as workerBin, T as Commands, V as waitsForPerson, _ as runAsWorker, b as verifyEnvironment, d as resolveDeployment, f as resolveFeishuBot, g as applyEnvironment, h as agentVariables, j as isoTime, k as key, l as SETUP_FIELDS, m as WORKER_COMMANDS, o as Config, p as workerProbe, u as machineOf, v as seedRepository, w as CliError, x as withoutDirectory, y as verifyDirectory, z as threadKey } from "./poll-C2O4pLIu.js";
 import { o as sameName, r as checkedImText, s as wordCount, t as health } from "./host-_39SpoCg.js";
-import { i as pullOf, m as readRepositoryPath, o as readPull, p as readGithub, r as pullEndNotices, t as claimPull } from "./github-pull-ClG24JJ-.js";
-import { b as feishuTriggerId, d as feishuChatLink, f as feishuRead, g as feishuRef, m as readFeishuLink, p as feishuReferences, r as feishuSettings } from "./feishu-XztFg_kf.js";
+import { i as pullOf, m as readRepositoryPath, o as readPull, p as readGithub, r as pullEndNotices, t as claimPull } from "./github-pull-CImb1otu.js";
+import { b as feishuTriggerId, d as feishuChatLink, f as feishuRead, g as feishuRef, m as readFeishuLink, p as feishuReferences, r as feishuSettings } from "./feishu-DSHxVMQ4.js";
 import { t as KV } from "./kv-Dp1nVXMG.js";
 import { sessionTrigger } from "./session-watch.js";
 import { Service } from "@deepseek-ai/cordis";
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { lockSync } from "proper-lockfile";
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { mkdir, readFile, readdir, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
+import { zstdDecompressSync } from "node:zlib";
 import { MessageId, ReasoningEffortId, freezeMessage } from "@deepseek-ai/dsh-llm";
 import { scopeParentOf } from "@deepseek-ai/dsh-scope";
 import { WorkspaceActiveSessionError } from "@deepseek-ai/dsh-workspace";
@@ -66,7 +68,16 @@ const USER_ERRORS = {
 	promptPartEmpty: ["refused", "The “{part}” part cannot be empty; reset it to follow its built-in text"],
 	sourceNotInstalled: ["refused", "The {source} Source kind is not installed"],
 	noLabels: ["refused", "This Source has no names to refresh"],
-	nothingToSync: ["refused", "The {source} Source's part of the Policy has nothing to sync from, or the Source is off or waiting for setup"]
+	nothingToSync: ["refused", "The {source} Source's part of the Policy has nothing to sync from, or the Source is off or waiting for setup"],
+	archiveMainSession: ["refused", "Only the worker Session of a ticket is archived to Notion, never the main Session"],
+	archiveLive: ["refused", "The worker of ticket {ticket} still runs; archive its Session once it stopped"],
+	archiveUnsettled: ["refused", "The worker of ticket {ticket} has not finished its turn; archive its Session once it reported ready, dropped, blocked or failed"],
+	archiveNoWorker: ["refused", "Ticket {ticket} has no worker Session yet"],
+	archiveNoLog: ["missing", "The stored log of the worker Session of ticket {ticket} was not found"],
+	archiveUnreadable: ["refused", "The stored log of the worker Session of ticket {ticket} could not be read"],
+	archivePreviewExpired: ["refused", "This archive preview expired or was confirmed already; preview it again"],
+	archiveUnavailable: ["refused", "Archiving to Notion is unavailable: {problem}"],
+	archiveNotArchived: ["refused", "The worker Session of ticket {ticket} is not archived"]
 };
 /**
 * Structured error thrown by Engine parts and application services when a caller request is invalid or references missing state.
@@ -5264,8 +5275,10 @@ async function stopBackground(ctx, sessionId, reason, keepInbox = false) {
 //#endregion
 //#region src/executor/dsh.ts
 const now$3 = () => (/* @__PURE__ */ new Date()).toISOString();
+/** How the id of every ticket's worker Session begins; the main Session's id never does. */
+const WORKER_PREFIX = "worker-";
 /** Returns the worker session ID (`worker-<ticketId>`) for a ticket. */
-const workerSessionId = (ticketId) => `worker-${ticketId}`;
+const workerSessionId = (ticketId) => `${WORKER_PREFIX}${ticketId}`;
 /** Returns the ticket ID for a worker session ID (`worker-<ticketId>`), or undefined for non-worker sessions. */
 const ticketOfSession = (sessionId) => sessionId.startsWith("worker-") ? sessionId.slice(7) : void 0;
 /** Maximum runtime for a workspace prepare command. */
@@ -7705,6 +7718,699 @@ var TextCache = class {
 	}
 };
 //#endregion
+//#region src/core/questions.ts
+/**
+* The first line of a message about one ticket. The main Session's prompt tells the model to read a message that carries this
+* line as the operator's question about that ticket, whether the operator typed the line or a task view wrote it for them.
+*/
+/** Replaces the characters that would close or break the line inside a title. */
+const oneLine$1 = (title) => title.replace(/[[\]\r\n]+/g, " ").trim();
+/** The line that names a ticket in a message: its id, which `orchestrator_read` reads as `ticket/<id>`, and its title. */
+const ticketLine = (ticketId, title) => `[ticket ${ticketId} · ${oneLine$1(title)}]`;
+//#endregion
+//#region src/app/views/tasks.ts
+/**
+* The tasks of the main Session as its views show them: every open ticket with its stage, the group that stage puts it in
+* (`ticketBucket`: what waits for whom), its worker's latest report and todo list, and whether that worker holds a slot right
+* now, beside the main Session's own state. A read model over the store and the executor's live state: it writes nothing, so
+* the composer dock and the task canvas poll it. It also says what a batch close of a group would do (`batchCloseView`), which
+* the route that closes shows a person before anything ends.
+*/
+/** The longest question about a ticket that the task views send, in characters. */
+const ASK_MAX = 4e3;
+/** Every bucket, first to last, which is the order the task views list them in. */
+const TASK_BUCKETS = [
+	"failed",
+	"answer",
+	"review",
+	"running",
+	"queued",
+	"idle"
+];
+/**
+* The bucket a ticket's stage puts it in, where the first rule that matches wins: a person's stage is a failed or blocked worker
+* or an undelivered input to handle (`failed`), a question to answer (`answer`) or a report to review (`review`); a working
+* ticket holds a worker slot (`running`) or waits for one (`queued`); anything else is `idle`. A worker that reported ready and
+* a worker that asks a question inside its turn both wait for a person, but not for the same thing, so they are never one group.
+* A person's stage this version has no words for is something to handle, not something to sit on.
+*/
+function ticketBucket(task) {
+	if (task.stage === "person") return task.action === "answer" ? "answer" : task.action === "review" ? "review" : "failed";
+	if (task.stage === "working") return task.action === "queued" ? "queued" : "running";
+	return "idle";
+}
+function archiveRefusal(ticket, live) {
+	if (!ticket.assignments.some((assignment) => assignment.startedAt)) return "none";
+	if (live) return "live";
+	const state = latestReport(ticket)?.state;
+	return state === "ready" || state === "dropped" || state === "blocked" || state === "failed" ? void 0 : "report";
+}
+/**
+* A task's place in the order the operator reads the list: its bucket's place in `TASK_BUCKETS`, from what needs handling to
+* what waits for a Trigger.
+*/
+function taskRank(task) {
+	return TASK_BUCKETS.indexOf(task.bucket);
+}
+/** Builds the task list: the open tickets that are not dismissed, by bucket, newest first within a bucket. */
+function tasksView(host) {
+	const tasks = host.openTickets().filter((ticket) => ticket.dismissed !== true).map((ticket) => {
+		const summary = ticketSummary(ticket), startedAt = latestAssignment(ticket)?.startedAt;
+		const todos = summary.sessionId ? host.todos(summary.sessionId) : void 0;
+		const tool = summary.sessionId ? host.tool(summary.sessionId) : void 0;
+		const waiting = summary.sessionId ? host.waiting(summary.sessionId) : false;
+		return {
+			id: summary.id,
+			title: summary.title,
+			stage: summary.stage,
+			bucket: ticketBucket(summary),
+			..."action" in summary ? { action: summary.action } : {},
+			..."note" in summary ? { note: summary.note } : {},
+			summary: summary.summary,
+			sessionId: summary.sessionId,
+			createdAt: summary.createdAt,
+			...startedAt ? { startedAt } : {},
+			updatedAt: summary.updatedAt,
+			live: host.live(ticket),
+			...todos ? { todos } : {},
+			...tool ? { tool } : {},
+			...waiting ? { waiting } : {},
+			...ticket.archived ? { archived: ticket.archived } : {},
+			...host.archived?.(summary.sessionId) ? { hidden: true } : {},
+			...!ticket.archived && !host.archived?.(summary.sessionId) && !archiveRefusal(ticket, host.live(ticket)) ? { canArchive: true } : {}
+		};
+	}).sort((one, other) => taskRank(one) - taskRank(other) || other.updatedAt.localeCompare(one.updatedAt));
+	const buckets = {
+		failed: 0,
+		answer: 0,
+		review: 0,
+		running: 0,
+		queued: 0,
+		idle: 0
+	};
+	for (const task of tasks) buckets[task.bucket]++;
+	const masterTool = host.tool(host.masterId);
+	return {
+		masterId: host.masterId,
+		active: host.active,
+		paused: host.paused,
+		maxWorkers: host.maxWorkers,
+		running: tasks.filter((task) => task.live && task.bucket === "running").length,
+		awaiting: buckets.failed + buckets.answer + buckets.review,
+		queued: buckets.queued,
+		total: tasks.length,
+		buckets,
+		tasks,
+		...masterTool ? { masterTool } : {},
+		children: host.children(),
+		conversation: host.conversation()
+	};
+}
+/**
+* The groups a batch close takes and the outcome it closes each with: work a worker left for review is done, and what waits for a
+* slot or for a Trigger and got neither is dropped. A group left out is closed one ticket at a time, since a failed or blocked
+* worker, a question to answer, and work that runs each take a person's judgement of their own.
+*/
+const BATCH_OUTCOME = {
+	review: "completed",
+	queued: "dropped",
+	idle: "dropped"
+};
+/**
+* What a batch close of `buckets` would do, each of which `BATCH_OUTCOME` closes with one outcome: the tickets the task list
+* shows for them, dismissed ones aside, each with the Inputs its end lets go. The list is all a confirm closes, no more.
+*/
+function batchCloseView(host, buckets) {
+	const wanted = new Set(buckets);
+	const unread = new Map(host.openTickets().map((ticket) => [ticket.id, ticket.undelivered.length]));
+	const tickets = tasksView(host).tasks.filter((task) => wanted.has(task.bucket)).map((task) => ({
+		id: task.id,
+		title: task.title,
+		bucket: task.bucket,
+		...task.todos && task.todos.total > 0 ? { progress: `${task.todos.done}/${task.todos.total}` } : {},
+		unread: unread.get(task.id) ?? 0
+	}));
+	return {
+		outcome: BATCH_OUTCOME[buckets[0]],
+		tickets,
+		unreadWillDrop: tickets.reduce((sum, ticket) => sum + ticket.unread, 0)
+	};
+}
+/**
+* The message that carries the operator's question about one ticket from the task canvas to the main Session. It names the
+* ticket on the line the prompt tells the model to read, after a line that says who asks.
+*/
+const operatorQuestion = (ticketId, title, question) => `The operator asks from the Superagent task canvas; answer here.\n${ticketLine(ticketId, title)}\n${question}`;
+/** What an error says, as a line of an answer may quote it. */
+const messageOf = (error) => error instanceof Error ? error.message : String(error);
+/**
+* What one entry of a page may take, in bytes: a person's message, the assistant's reply, a tool call's description and its
+* result. UTF-8 counts, so a Chinese character is three.
+*/
+const ENTRY_BYTES = {
+	user: 800,
+	assistant: 550,
+	tool: 70,
+	result: 100
+};
+/** How long a preview may be confirmed after it was shown. */
+const ARCHIVE_PREVIEW_MS = 3e5;
+/** Where a page waits while the skill's script reads it, and no longer: the `/tmp` the skill names. */
+const PAGE_DIR = "/tmp";
+const WORD = String.raw`[\p{L}\p{N}_]`;
+const SPACE = String.raw`[ \t\n\v\f\r\x1c-\x1f\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]`;
+const HIGH_PATTERNS = [
+	["openai/deepseek sk-", new RegExp(String.raw`(?<!${WORD})sk-(?:ant-)?[A-Za-z0-9_-]{16,}`, "u")],
+	["github token", new RegExp(String.raw`(?<!${WORD})(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}(?!${WORD})|(?<!${WORD})github_pat_[A-Za-z0-9_]{40,}`, "u")],
+	["gitlab token", new RegExp(String.raw`(?<!${WORD})glpat-[A-Za-z0-9_-]{18,}`, "u")],
+	["slack token", new RegExp(String.raw`(?<!${WORD})xox[baprs]-[A-Za-z0-9-]{10,}`, "u")],
+	["aws key id", new RegExp(String.raw`(?<!${WORD})(?:AKIA|ASIA)[0-9A-Z]{16}(?!${WORD})`, "u")],
+	["deploy dpat_", new RegExp(String.raw`(?<!${WORD})dpat_[A-Za-z0-9]{16,}`, "u")],
+	["jwt", new RegExp(String.raw`(?<!${WORD})eyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{10,}`, "u")],
+	["private key", /-----BEGIN [A-Z ]*PRIVATE KEY-----/]
+];
+const GENERIC = new RegExp(String.raw`(?<!${WORD})(api[_-]?key|apikey|access[_-]?token|secret|passwd|password|pwd)(?!${WORD})["']?${SPACE}*[:=]${SPACE}*["']([^"'\n]{10,})["']`, "giu");
+/** What a value the generic pattern caught may say and still be an example rather than a credential. */
+const PLACEHOLDERS = [
+	"xxxx",
+	"your",
+	"<",
+	"${",
+	"{{",
+	"example",
+	"...",
+	"…",
+	"redacted",
+	"脱敏",
+	"占位",
+	"fake",
+	"xxx"
+];
+/** The lines of `text` as Python's `str.splitlines()` counts them, since the script reports a hit by its line. */
+function linesOf(text) {
+	const lines = [];
+	let start = 0;
+	for (let index = 0; index < text.length; index++) {
+		const code = text.charCodeAt(index);
+		if (code === 13) {
+			if (text.charCodeAt(index + 1) === 10) index++;
+		} else if (code !== 10 && code !== 11 && code !== 12 && (code < 28 || code > 30) && code !== 133 && code !== 8232 && code !== 8233) continue;
+		lines.push(text.slice(start, index));
+		start = index + 1;
+	}
+	if (start < text.length) lines.push(text.slice(start));
+	return lines;
+}
+/**
+* Scans `text` as the skill's script does, line by line: every high-confidence pattern once per line, then each assignment of a
+* secret-looking name to a quoted value that is no placeholder. The hits name lines and rules only, so they can be shown and
+* logged; what a line holds stays in the page.
+*/
+function scanSecrets(text) {
+	const hits = [];
+	linesOf(text).forEach((line, index) => {
+		for (const [name, pattern] of HIGH_PATTERNS) if (pattern.test(line)) hits.push({
+			line: index + 1,
+			name,
+			kind: "high"
+		});
+		for (const match of line.matchAll(GENERIC)) {
+			const value = match[2].toLowerCase();
+			if (!PLACEHOLDERS.some((mark) => value.includes(mark))) hits.push({
+				line: index + 1,
+				name: `assignment:${match[1].toLowerCase()}`,
+				kind: "generic"
+			});
+		}
+	});
+	return hits;
+}
+const INTRANET = /\b(?:10|127)\.\d{1,3}\.\d{1,3}\.\d{1,3}\b|\b172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}\b|\b192\.168\.\d{1,3}\.\d{1,3}\b|\b169\.254\.\d{1,3}\.\d{1,3}\b/g;
+const ABSOLUTE = /(?<![\w./])\/(?:Users|home|etc|var|usr|opt|private|tmp|root|srv|mnt|data)\/[^\s"'`)<>,，。；]+|~\/[^\s"'`)<>,，。；]*/g;
+const unique = (text, pattern) => new Set(text.match(pattern) ?? []).size;
+const bytes = (text) => Buffer.byteLength(text, "utf8");
+/**
+* `text` cut to at most `max` UTF-8 bytes on a character boundary, `…` marking a cut; unchanged when it already fits.
+*/
+function clipBytes(text, max) {
+	if (bytes(text) <= max) return text;
+	const mark = max >= 4 ? "…" : "";
+	const room = max - bytes(mark);
+	let low = 0, high = text.length;
+	while (low < high) {
+		const middle = Math.ceil((low + high) / 2);
+		if (bytes(text.slice(0, middle)) <= room) low = middle;
+		else high = middle - 1;
+	}
+	if (low < text.length && text.charCodeAt(low - 1) >= 55296 && text.charCodeAt(low - 1) <= 56319) low--;
+	return text.slice(0, low) + mark;
+}
+const oneLine = (text) => text.replace(/\s+/g, " ").trim();
+const pad = (value) => String(value).padStart(2, "0");
+/** A moment in the Host's local time, as the skill writes its archive time and each entry's heading. */
+function stamp(time) {
+	const date = new Date(time);
+	return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+const SESSION_LOG = "session.v4.jsonl.zstd";
+/** Where DSH stores its Session logs: `<DSH home>/sessions`, read and never written. */
+const sessionsRoot = () => join(process.env.DSH_HOME?.trim() || join(homedir(), ".dsh"), "sessions");
+/** A Session id as a directory name: never a path, never a dot. */
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+/** The log is not one this build can render. */
+var TranscriptError = class extends Error {};
+/**
+* The stored logs DSH keeps of Session `sessionId`, newest first. DSH files a Session under its project's directory, so the
+* directory named as the Session is tells it whatever project it ran in; nothing is read here.
+*/
+function findTranscripts(root, sessionId) {
+	if (!SAFE_ID.test(sessionId)) return [];
+	let projects;
+	try {
+		projects = readdirSync(root);
+	} catch {
+		return [];
+	}
+	const mtime = (path) => {
+		try {
+			return statSync(path).mtimeMs;
+		} catch {
+			return 0;
+		}
+	};
+	return projects.flatMap((project) => {
+		const path = join(root, project, sessionId, SESSION_LOG);
+		return existsSync(path) ? [path] : [];
+	}).sort((one, other) => mtime(other) - mtime(one));
+}
+function parse(line) {
+	try {
+		return JSON.parse(line);
+	} catch {
+		return;
+	}
+}
+/** Reads a Session log the way DSH wrote it: a first line that says which Session it is, then one event a line. */
+function readTranscript(path) {
+	let text;
+	try {
+		text = zstdDecompressSync(readFileSync(path)).toString("utf8");
+	} catch (error) {
+		throw new TranscriptError(`could not decode ${SESSION_LOG}`, { cause: error });
+	}
+	const lines = text.split("\n");
+	const header = parse(lines[0] ?? "");
+	if (!header || header.type !== "session" || header.version !== 4 || typeof header.id !== "string" || header.id !== basename(dirname(path))) throw new TranscriptError("the first line does not name this Session");
+	const events = [];
+	let unreadable = 0;
+	for (const line of lines.slice(1)) {
+		if (!line) continue;
+		const event = parse(line);
+		if (!event || typeof event.type !== "string" || !Number.isSafeInteger(event.seq) || typeof event.time !== "number") {
+			unreadable++;
+			continue;
+		}
+		events.push(event);
+	}
+	return {
+		id: header.id,
+		...typeof header.cwd === "string" ? { cwd: header.cwd } : {},
+		...typeof header.createdAt === "number" ? { createdAt: header.createdAt } : {},
+		events,
+		path,
+		unreadable
+	};
+}
+/** The text of a message's content, a part a line; a part that is not text is named, not dropped. */
+function textOf(content) {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return content.flatMap((part) => {
+		const piece = part;
+		if (piece?.type === "text" && typeof piece.text === "string") return [piece.text];
+		return typeof piece?.type === "string" ? [`［${piece.type}］`] : [];
+	}).join("\n");
+}
+/** Only the words of a message's content: its text parts, nothing of its reasoning or the tool calls it asked for. */
+function wordsOf(content) {
+	if (!Array.isArray(content)) return typeof content === "string" ? content : "";
+	return content.flatMap((part) => {
+		const piece = part;
+		return piece?.type === "text" && typeof piece.text === "string" ? [piece.text] : [];
+	}).join("\n");
+}
+/** Everything a page shows of a Session, in the order it happened: what a person said, what the assistant answered, and each tool call with its result. */
+function entriesOf(events) {
+	const entries = [];
+	const calls = /* @__PURE__ */ new Map();
+	let turn = 0;
+	const add = (time, kind, body, limit, current) => {
+		const kept = clipBytes(body, limit);
+		entries.push({
+			turn: current,
+			text: `## ${kind} · ${stamp(time)}\n${kept}`,
+			clipped: kept !== body
+		});
+	};
+	for (const event of events) {
+		const data = event.data;
+		if (event.type === "turn/start" && typeof data?.turn === "number") turn = data.turn;
+		else if (event.type === "user/message") add(event.time, "👤 用户", textOf(data?.content), ENTRY_BYTES.user, turn);
+		else if (event.type === "assistant/message") {
+			const message = data?.message;
+			const said = wordsOf(message?.content);
+			if (said) add(event.time, "🤖 助手", said, ENTRY_BYTES.assistant, turn);
+		} else if (event.type === "tool/call" && typeof data?.callId === "string") {
+			const name = typeof data.name === "string" ? data.name : "tool", args = String(data.arguments ?? "").trim();
+			calls.set(data.callId, {
+				description: oneLine(args ? `${name} ${args}` : name),
+				time: event.time,
+				turn
+			});
+		} else if (event.type === "tool/result") {
+			const message = data?.message;
+			const call = typeof message?.toolCallId === "string" ? calls.get(message.toolCallId) : void 0;
+			const failed = message?.isError === true || data?.error !== void 0;
+			const fullResult = oneLine(textOf(message?.content)), result = clipBytes(fullResult, ENTRY_BYTES.result);
+			const description = call ? clipBytes(call.description, ENTRY_BYTES.tool) : "（本页开始前的调用）";
+			const time = call?.time ?? event.time;
+			entries.push({
+				turn: call?.turn ?? turn,
+				text: `## 🛠 工具 · ${stamp(time)}\n${description}\n${failed ? "⚠ " : ""}结果：${result}`,
+				clipped: result !== fullResult || call !== void 0 && description !== call.description
+			});
+		}
+	}
+	return entries;
+}
+/** The first lines of every page, which the skill's script reads for the page's title, slug and properties. */
+function heading(sessionId, transcript, meta, page, of) {
+	return [
+		`# 会话原文 · dsh · ${page === 1 ? sessionId : `${sessionId}-p${page}`}`,
+		"",
+		`- 工具：dsh / 项目：${meta.project || "无"}`,
+		`- 来源：${clipBytes(transcript.path, 400)}`,
+		`- 归档时间：${stamp(meta.archivedAt.getTime())}`,
+		"- 渲染口径：仅对话与工具调用摘要；控制记录/快照/思考流未收录",
+		...of > 1 ? [`- 分页：第 ${page} / ${of} 页`] : [],
+		"",
+		"---",
+		""
+	].join("\n");
+}
+/**
+* Renders a Session the way `notion-current-session` expects: a first line naming the tool and the Session, four meta lines,
+* then each person's message, the assistant's reply, and each tool call with its result under a heading with its time. Each entry
+* is cut to its byte limit; what is still over a page is split between turns, so the end of the Session, where its conclusions
+* are, is never what a script cuts. Nothing but the dialogue and the tool summaries is included.
+*/
+function renderSessionMarkdown(transcript, meta) {
+	const entries = entriesOf(transcript.events);
+	const turns = [];
+	for (const entry of entries) {
+		const last = turns.at(-1);
+		if (last && last[0].turn === entry.turn) last.push(entry);
+		else turns.push([entry]);
+	}
+	const budget = 148976;
+	const bodies = [];
+	let body = [], size = 0;
+	const flush = () => {
+		if (body.length) bodies.push(body);
+		body = [];
+		size = 0;
+	};
+	for (const turn of turns) {
+		const cost = (entry) => bytes(entry.text) + 2;
+		const whole = turn.reduce((sum, entry) => sum + cost(entry), 0);
+		if (size && size + whole > budget) flush();
+		for (const entry of turn) {
+			if (size && size + cost(entry) > budget) flush();
+			body.push(entry);
+			size += cost(entry);
+		}
+	}
+	flush();
+	if (!bodies.length) bodies.push([]);
+	const of = bodies.length;
+	return {
+		pages: bodies.map((entries, index) => `${heading(transcript.id, transcript, meta, index + 1, of)}${entries.length ? "\n" : ""}${entries.map((entry) => entry.text).join("\n\n")}\n`),
+		clipped: entries.filter((entry) => entry.clipped).length
+	};
+}
+const PYTHON = "/usr/bin/python3";
+const NTN = join(homedir(), ".local", "bin", "ntn");
+const SKILL_SCRIPT = "scripts/session_push.py";
+/**
+* Whether a page can be pushed now: the skill's script is where the configuration says, and `ntn` is logged in. Asking `ntn`
+* prints the token on success; it is dropped here and never written or logged. Nothing logs in on a person's behalf: a missing
+* login is reported, for the `ntn login` the skill's own instructions name.
+*/
+async function archiveStatus(host) {
+	const script = join(host.skillDir, SKILL_SCRIPT);
+	if (!existsSync(script)) return {
+		available: false,
+		problem: "skill-missing",
+		detail: `no ${SKILL_SCRIPT} under ${host.skillDir}`
+	};
+	try {
+		await host.commands.run(NTN, ["auth", "token"]);
+	} catch (error) {
+		return {
+			available: false,
+			problem: error instanceof CliError && error.message.includes("could not run") ? "ntn-missing" : "ntn-logged-out",
+			detail: messageOf(error).slice(0, 300)
+		};
+	}
+	return {
+		available: true,
+		skill: host.skillDir
+	};
+}
+/** How one page's push failed, carrying which of the two it was. */
+var PushError = class extends Error {
+	failure;
+	constructor(failure) {
+		super(failure.code === "gated" ? "the skill's gate stopped the page" : failure.detail);
+		this.failure = failure;
+	}
+};
+/** What the script prints for a stopped page: up to three lines, each a line number and the rule it matched. */
+function gateHits(stdout) {
+	return [...(stdout ?? "").matchAll(/^\s+L(\d+) \[([^\]\n]+)\]$/gm)].map(([, line, name]) => ({
+		line: Number(line),
+		name
+	}));
+}
+/**
+* Pushes one page through the skill's script. The page is written under the Session's name for the script to read, and removed
+* when the script has returned however it returned. A script that exits 4 — its gate found a credential-shaped line — is a
+* `PushError` of the `gated` kind, and nothing is retried and nothing is sent another way.
+*/
+async function pushPage(commands, skillDir, tmpDir, sessionId, page, of, text) {
+	const path = join(tmpDir, `notion-session-${sessionId}${of > 1 ? `-${page}` : ""}.md`);
+	writeFileSync(path, text, { mode: 384 });
+	try {
+		const stdout = await commands.run(PYTHON, [join(skillDir, SKILL_SCRIPT), path]);
+		const pushed = /^✅ (创建|更新):\s*(\S+)/m.exec(stdout);
+		if (!pushed) throw new PushError({
+			code: "error",
+			detail: "the skill's script printed no page address"
+		});
+		return {
+			url: pushed[2],
+			created: pushed[1] === "创建"
+		};
+	} catch (error) {
+		if (error instanceof PushError) throw error;
+		if (error instanceof CliError && error.exitCode === 4) throw new PushError({
+			code: "gated",
+			hits: gateHits(error.stdout)
+		});
+		throw new PushError({
+			code: "error",
+			detail: messageOf(error).slice(0, 500)
+		});
+	} finally {
+		rmSync(path, { force: true });
+	}
+}
+/**
+* Renders the worker Session of `ticket` and scans it: what its preview shows and what its confirm would push. A ticket whose
+* worker has no Session, is writing it, or has not ended its turn with a report a person acts on is refused by code; so is one
+* whose log DSH does not have or cannot read. The project is the Session's own directory, as its log's first line says.
+*/
+function planTicket(host, ticket, live, archivedAt) {
+	const refusal = archiveRefusal(ticket, live);
+	if (refusal === "live") throw new UserError("archiveLive", { ticket: ticket.id });
+	if (refusal === "report") throw new UserError("archiveUnsettled", { ticket: ticket.id });
+	if (refusal === "none") throw new UserError("archiveNoWorker", { ticket: ticket.id });
+	const sessionId = workerSessionId(ticket.id);
+	const logs = findTranscripts(host.sessionsRoot, sessionId);
+	if (!logs.length) throw new UserError("archiveNoLog", { ticket: ticket.id });
+	let transcript;
+	try {
+		transcript = readTranscript(logs[0]);
+	} catch {
+		throw new UserError("archiveUnreadable", { ticket: ticket.id });
+	}
+	const { pages, clipped } = renderSessionMarkdown(transcript, {
+		project: transcript.cwd ? basename(transcript.cwd) : "",
+		archivedAt
+	});
+	const warnings = [];
+	pages.forEach((page, index) => {
+		for (const hit of scanSecrets(page)) warnings.push({
+			kind: "secret",
+			page: index + 1,
+			line: hit.line,
+			name: hit.name
+		});
+	});
+	const said = pages.map((page) => page.slice(page.indexOf("\n---\n") + 5)).join("\n");
+	const intranet = unique(said, INTRANET), paths = unique(said, ABSOLUTE);
+	if (intranet) warnings.push({
+		kind: "intranet",
+		count: intranet
+	});
+	if (paths) warnings.push({
+		kind: "path",
+		count: paths
+	});
+	if (clipped) warnings.push({
+		kind: "clipped",
+		count: clipped
+	});
+	if (pages.length > 1) warnings.push({
+		kind: "split",
+		count: pages.length
+	});
+	if (transcript.unreadable) warnings.push({
+		kind: "log",
+		count: transcript.unreadable
+	});
+	if (logs.length > 1) warnings.push({
+		kind: "copies",
+		count: logs.length
+	});
+	return {
+		plan: {
+			id: ticket.id,
+			title: ticket.title,
+			sessionId,
+			pages
+		},
+		view: {
+			id: ticket.id,
+			title: ticket.title,
+			sessionId,
+			pages: pages.length,
+			bytes: pages.reduce((sum, page) => sum + bytes(page), 0),
+			warnings
+		}
+	};
+}
+/**
+* The second step: pushes each ticket's pages in turn and hides the Session once all of them are up, then records the archive on
+* the ticket. The first page that fails ends the batch — a gated page as `failed-gated`, anything else as `failed` — and no later
+* ticket is tried; the pages already up stay, since a page pushed again updates in place. A ticket that changed since its preview,
+* as `check` says, is left alone and named, and the batch goes on.
+*/
+async function confirmArchive(host, plan, now, record, check = () => void 0) {
+	const result = {
+		state: "archived",
+		tickets: []
+	};
+	let stopped = false;
+	for (const item of plan.tickets) {
+		const outcome = {
+			id: item.id,
+			state: "skipped",
+			pages: 0,
+			notion: [],
+			hidden: false
+		};
+		result.tickets.push(outcome);
+		const skip = check(item.id);
+		if (stopped || skip !== void 0) {
+			outcome.skipped = stopped ? "batch-stopped" : skip;
+			continue;
+		}
+		for (const [index, text] of item.pages.entries()) try {
+			outcome.notion.push((await pushPage(host.commands, host.skillDir, host.tmpDir, item.sessionId, index + 1, item.pages.length, text)).url);
+			outcome.pages = index + 1;
+		} catch (error) {
+			stopped = true;
+			const failure = error instanceof PushError ? error.failure : {
+				code: "error",
+				detail: messageOf(error).slice(0, 500)
+			};
+			outcome.state = failure.code === "gated" ? "failed-gated" : "failed";
+			if (failure.code === "gated") {
+				outcome.gated = failure.hits.map((hit) => ({
+					page: index + 1,
+					...hit
+				}));
+				outcome.reason = `page ${index + 1} stopped by the skill's gate`;
+			} else outcome.reason = `page ${index + 1}: ${failure.detail}`;
+			result.state = outcome.state;
+			break;
+		}
+		if (outcome.state === "skipped") try {
+			if (!host.archivedSessionIds().includes(item.sessionId)) await host.archiveSession(item.sessionId);
+			outcome.hidden = true;
+			record(item.id, {
+				at: now().toISOString(),
+				pages: outcome.pages,
+				notion: outcome.notion
+			});
+			outcome.state = "archived";
+		} catch (error) {
+			stopped = true;
+			outcome.state = "failed";
+			outcome.reason = messageOf(error).slice(0, 500);
+			result.state = "failed";
+		}
+	}
+	return result;
+}
+/**
+* The ticket once its archived worker Session is back: `archived` moves to the end of `restored`, so the pages in Notion are not
+* forgotten with the state.
+*/
+function restoredTicket(ticket, at) {
+	if (!ticket.archived) return ticket;
+	const { archived, ...rest } = ticket;
+	return {
+		...rest,
+		restored: [...ticket.restored ?? [], {
+			...archived,
+			restoredAt: at.toISOString()
+		}],
+		updatedAt: at.toISOString()
+	};
+}
+/** Whether the worker Session of `ticket` is in DSH's archive set, archived from here or from anywhere else. */
+const isHidden = (host, ticket) => host.archivedSessionIds().includes(workerSessionId(ticket.id));
+/**
+* Brings the worker Session of `ticket` back into the lists: out of DSH's archive set, and its record moved from `archived` to
+* `restored`. The Notion pages stay.
+*/
+async function unarchiveTicket(host, ticket, at) {
+	if (isHidden(host, ticket)) await host.unarchiveSession(workerSessionId(ticket.id));
+	return restoredTicket(ticket, at);
+}
+/**
+* The Session an archive of ticket `ticketId` touches: its worker's and no other's — least of all the main Session's, which a
+* request may name. What comes back always begins as a worker's; were that ever not so, nothing would be archived.
+*/
+function archiveTarget(ticketId, masterId) {
+	if (ticketId === masterId) throw new UserError("archiveMainSession");
+	const sessionId = workerSessionId(ticketId);
+	if (!sessionId.startsWith("worker-") || sessionId === masterId) throw new UserError("archiveMainSession");
+	return sessionId;
+}
+//#endregion
 //#region src/app/api.ts
 const TICKET_FILTERS = [
 	"open",
@@ -8671,141 +9377,6 @@ function decisionList(host, kinds, offset, limit, since = "") {
 	};
 }
 //#endregion
-//#region src/core/questions.ts
-/**
-* The first line of a message about one ticket. The main Session's prompt tells the model to read a message that carries this
-* line as the operator's question about that ticket, whether the operator typed the line or a task view wrote it for them.
-*/
-/** Replaces the characters that would close or break the line inside a title. */
-const oneLine = (title) => title.replace(/[[\]\r\n]+/g, " ").trim();
-/** The line that names a ticket in a message: its id, which `orchestrator_read` reads as `ticket/<id>`, and its title. */
-const ticketLine = (ticketId, title) => `[ticket ${ticketId} · ${oneLine(title)}]`;
-//#endregion
-//#region src/app/views/tasks.ts
-/**
-* The tasks of the main Session as its views show them: every open ticket with its stage, the group that stage puts it in
-* (`ticketBucket`: what waits for whom), its worker's latest report and todo list, and whether that worker holds a slot right
-* now, beside the main Session's own state. A read model over the store and the executor's live state: it writes nothing, so
-* the composer dock and the task canvas poll it. It also says what a batch close of a group would do (`batchCloseView`), which
-* the route that closes shows a person before anything ends.
-*/
-/** The longest question about a ticket that the task views send, in characters. */
-const ASK_MAX = 4e3;
-/** Every bucket, first to last, which is the order the task views list them in. */
-const TASK_BUCKETS = [
-	"failed",
-	"answer",
-	"review",
-	"running",
-	"queued",
-	"idle"
-];
-/**
-* The bucket a ticket's stage puts it in, where the first rule that matches wins: a person's stage is a failed or blocked worker
-* or an undelivered input to handle (`failed`), a question to answer (`answer`) or a report to review (`review`); a working
-* ticket holds a worker slot (`running`) or waits for one (`queued`); anything else is `idle`. A worker that reported ready and
-* a worker that asks a question inside its turn both wait for a person, but not for the same thing, so they are never one group.
-* A person's stage this version has no words for is something to handle, not something to sit on.
-*/
-function ticketBucket(task) {
-	if (task.stage === "person") return task.action === "answer" ? "answer" : task.action === "review" ? "review" : "failed";
-	if (task.stage === "working") return task.action === "queued" ? "queued" : "running";
-	return "idle";
-}
-/**
-* A task's place in the order the operator reads the list: its bucket's place in `TASK_BUCKETS`, from what needs handling to
-* what waits for a Trigger.
-*/
-function taskRank(task) {
-	return TASK_BUCKETS.indexOf(task.bucket);
-}
-/** Builds the task list: the open tickets that are not dismissed, by bucket, newest first within a bucket. */
-function tasksView(host) {
-	const tasks = host.openTickets().filter((ticket) => ticket.dismissed !== true).map((ticket) => {
-		const summary = ticketSummary(ticket), startedAt = latestAssignment(ticket)?.startedAt;
-		const todos = summary.sessionId ? host.todos(summary.sessionId) : void 0;
-		const tool = summary.sessionId ? host.tool(summary.sessionId) : void 0;
-		const waiting = summary.sessionId ? host.waiting(summary.sessionId) : false;
-		return {
-			id: summary.id,
-			title: summary.title,
-			stage: summary.stage,
-			bucket: ticketBucket(summary),
-			..."action" in summary ? { action: summary.action } : {},
-			..."note" in summary ? { note: summary.note } : {},
-			summary: summary.summary,
-			sessionId: summary.sessionId,
-			createdAt: summary.createdAt,
-			...startedAt ? { startedAt } : {},
-			updatedAt: summary.updatedAt,
-			live: host.live(ticket),
-			...todos ? { todos } : {},
-			...tool ? { tool } : {},
-			...waiting ? { waiting } : {}
-		};
-	}).sort((one, other) => taskRank(one) - taskRank(other) || other.updatedAt.localeCompare(one.updatedAt));
-	const buckets = {
-		failed: 0,
-		answer: 0,
-		review: 0,
-		running: 0,
-		queued: 0,
-		idle: 0
-	};
-	for (const task of tasks) buckets[task.bucket]++;
-	const masterTool = host.tool(host.masterId);
-	return {
-		masterId: host.masterId,
-		active: host.active,
-		paused: host.paused,
-		maxWorkers: host.maxWorkers,
-		running: tasks.filter((task) => task.live && task.bucket === "running").length,
-		awaiting: buckets.failed + buckets.answer + buckets.review,
-		queued: buckets.queued,
-		total: tasks.length,
-		buckets,
-		tasks,
-		...masterTool ? { masterTool } : {},
-		children: host.children(),
-		conversation: host.conversation()
-	};
-}
-/**
-* The groups a batch close takes and the outcome it closes each with: work a worker left for review is done, and what waits for a
-* slot or for a Trigger and got neither is dropped. A group left out is closed one ticket at a time, since a failed or blocked
-* worker, a question to answer, and work that runs each take a person's judgement of their own.
-*/
-const BATCH_OUTCOME = {
-	review: "completed",
-	queued: "dropped",
-	idle: "dropped"
-};
-/**
-* What a batch close of `buckets` would do, each of which `BATCH_OUTCOME` closes with one outcome: the tickets the task list
-* shows for them, dismissed ones aside, each with the Inputs its end lets go. The list is all a confirm closes, no more.
-*/
-function batchCloseView(host, buckets) {
-	const wanted = new Set(buckets);
-	const unread = new Map(host.openTickets().map((ticket) => [ticket.id, ticket.undelivered.length]));
-	const tickets = tasksView(host).tasks.filter((task) => wanted.has(task.bucket)).map((task) => ({
-		id: task.id,
-		title: task.title,
-		bucket: task.bucket,
-		...task.todos && task.todos.total > 0 ? { progress: `${task.todos.done}/${task.todos.total}` } : {},
-		unread: unread.get(task.id) ?? 0
-	}));
-	return {
-		outcome: BATCH_OUTCOME[buckets[0]],
-		tickets,
-		unreadWillDrop: tickets.reduce((sum, ticket) => sum + ticket.unread, 0)
-	};
-}
-/**
-* The message that carries the operator's question about one ticket from the task canvas to the main Session. It names the
-* ticket on the line the prompt tells the model to read, after a line that says who asks.
-*/
-const operatorQuestion = (ticketId, title, question) => `The operator asks from the Superagent task canvas; answer here.\n${ticketLine(ticketId, title)}\n${question}`;
-//#endregion
 //#region src/app/http.ts
 /**
 * Represents a client-facing 400 or 404 error raised during management route parsing or lookup.
@@ -9007,6 +9578,11 @@ const ClosePreviewBody = z.object({ buckets: z.array(z.enum(TASK_BUCKETS)).min(1
 const CloseConfirmBody = z.object({ token: z.string().min(1) }).strict();
 /** How long a batch close's preview stays confirmable: the list it showed is the list that closes, and a stale list misleads. */
 const CLOSE_PREVIEW_TTL = 3e5;
+const ArchivePreviewBody = z.object({ ticketIds: z.array(z.string().min(1)).min(1).max(20) }).strict();
+const ArchiveConfirmBody = z.object({ token: z.string().min(1) }).strict();
+const UnarchiveBody = z.object({ ticket_id: z.string().min(1) }).strict();
+/** How long the answer on whether Notion can be reached stands: `ntn` is asked again after it, and at every preview whatever it said. */
+const ARCHIVE_STATUS_TTL = 6e4;
 /**
 * The tower missions of this workspace, folded into the task list only when a tower actually ran in it. A canvas that cannot read
 * a tower's plan still has to draw the tickets, so a Host without this reader — or a state file that fails mid-read — costs the
@@ -9033,7 +9609,8 @@ function taskHost(runtime) {
 		todos: (sessionId) => runtime.sessions.todoList(sessionId),
 		tool: (sessionId) => runtime.sessions.toolNow(sessionId),
 		children: () => runtime.sessions.children(),
-		conversation: () => runtime.sessions.conversation()
+		conversation: () => runtime.sessions.conversation(),
+		archived: (sessionId) => runtime.archive.archivedSessionIds().includes(sessionId)
 	};
 }
 function routes(runtime) {
@@ -9044,10 +9621,23 @@ function routes(runtime) {
 	};
 	const promptBody = (input) => input.body(4 * runtime.machine.promptMaxChars.get() + 4096);
 	const previews = /* @__PURE__ */ new Map();
+	const archivePreviews = /* @__PURE__ */ new Map();
 	const livePreviews = () => {
 		const now = Date.now();
-		for (const [token, preview] of previews) if (preview.expires <= now) previews.delete(token);
+		for (const table of [previews, archivePreviews]) for (const [token, preview] of table) if (preview.expires <= now) table.delete(token);
 		return previews;
+	};
+	const liveArchives = () => {
+		livePreviews();
+		return archivePreviews;
+	};
+	let reachable;
+	const archiveReachable = (fresh) => {
+		if (fresh || !reachable || Date.now() - reachable.at > ARCHIVE_STATUS_TTL) reachable = {
+			at: Date.now(),
+			answer: archiveStatus(runtime.archive)
+		};
+		return reachable.answer;
 	};
 	return {
 		"GET state": () => stateView(runtime),
@@ -9204,6 +9794,62 @@ function routes(runtime) {
 			}
 			if (result.closed.length) runtime.requestPass();
 			return result;
+		},
+		"GET archive/status": () => archiveReachable(false),
+		"POST tickets/archive/preview": async ({ body }) => {
+			const { ticketIds } = ArchivePreviewBody.parse(await body());
+			for (const id of ticketIds) archiveTarget(id, runtime.masterId);
+			const tickets = [...new Set(ticketIds)].map((id) => store.tickets.get(ticket(id)));
+			const status = await archiveReachable(true);
+			if (!status.available) throw new UserError("archiveUnavailable", { problem: status.problem });
+			const planned = tickets.map((item) => planTicket(runtime.archive, item, runtime.executor.running(item), /* @__PURE__ */ new Date()));
+			const shown = planned.map((item) => item.view);
+			if (shown.some((item) => item.warnings.some((warning) => warning.kind === "secret"))) return {
+				state: "blocked",
+				tickets: shown
+			};
+			const token = randomBytes(16).toString("hex");
+			liveArchives().set(token, {
+				plan: { tickets: planned.map((item) => item.plan) },
+				expires: Date.now() + ARCHIVE_PREVIEW_MS
+			});
+			return {
+				state: "ready",
+				token,
+				expires: Date.now() + ARCHIVE_PREVIEW_MS,
+				tickets: shown
+			};
+		},
+		"POST tickets/archive/confirm": async ({ body }) => {
+			const { token } = ArchiveConfirmBody.parse(await body());
+			const preview = liveArchives().get(token);
+			if (!preview) throw new UserError("archivePreviewExpired");
+			archivePreviews.delete(token);
+			return confirmArchive(runtime.archive, preview.plan, () => /* @__PURE__ */ new Date(), (id, archived) => {
+				const current = store.tickets.get(id);
+				if (current) store.tickets.save({
+					...current,
+					archived,
+					updatedAt: archived.at
+				});
+			}, (id) => {
+				const current = store.tickets.get(id);
+				if (!current) return "gone";
+				const refusal = archiveRefusal(current, runtime.executor.running(current));
+				return refusal === void 0 ? void 0 : refusal === "live" ? "running" : "unsettled";
+			});
+		},
+		"POST tickets/unarchive": async ({ body }) => {
+			const { ticket_id } = UnarchiveBody.parse(await body());
+			const sessionId = archiveTarget(ticket_id, runtime.masterId);
+			const current = store.tickets.get(ticket_id);
+			if (!current) throw new RouteError(404, "Ticket not found");
+			if (!current.archived && !runtime.archive.archivedSessionIds().includes(sessionId)) throw new UserError("archiveNotArchived", { ticket: ticket_id });
+			store.tickets.save(await unarchiveTicket(runtime.archive, current, /* @__PURE__ */ new Date()));
+			return {
+				ticket_id,
+				restored: true
+			};
 		},
 		"POST executor/pause": async ({ body }) => runtime.settings.pause(z.object({ paused: z.boolean() }).parse(await body()).paused, "panel"),
 		"PUT settings/:block": async ({ params, body }) => {
@@ -9945,6 +10591,7 @@ var Sessions = class {
 			result = await ctx.sessionController.resolveAgent(id);
 		}
 		if ("error" in result) throw result.error;
+		await this.restore(id, role);
 		const settings = this.host.store.settings();
 		await initializeRoleModel(ctx, result.agent, role === "orchestrator" ? settings.eval.model : settings.executor.model);
 		await this.decorate(result.agent);
@@ -9954,6 +10601,24 @@ var Sessions = class {
 			title
 		});
 		return result.agent;
+	}
+	/**
+	* Brings a worker Session back before it is used again. DSH keeps an archived Session, and its subagents, from running a step
+	* until it is restored, so a worker whose Session was archived — by the dock, with its pages in Notion — and then woken by a new
+	* Input or a retry would end every turn blocked, and stay hidden. The host's archive set decides, not the ticket's record: a
+	* Session archived from anywhere is restored, and the ticket's `archived` moves to its `restored`, so the pages in Notion are not
+	* forgotten. The main Session is left as a person put it, and said of in the log.
+	*/
+	async restore(sessionId, role) {
+		const registry = this.ctx.workspaceRegistry;
+		if (!registry.archivedSessionIds.some((id) => String(id) === sessionId)) return;
+		if (role !== "worker" || !sessionId.startsWith("worker-")) {
+			this.ctx.logger.warn("dsh-superagent: Session %s is archived and is left so; DSH blocks its steps until a person restores it", sessionId);
+			return;
+		}
+		await registry.unarchiveSession(sessionId);
+		const ticketId = ticketOfSession(sessionId), ticket = ticketId ? this.host.store.tickets.get(ticketId) : void 0;
+		if (ticket?.archived) this.host.store.tickets.save(restoredTicket(ticket, /* @__PURE__ */ new Date()));
 	}
 	/** Returns whether `sessionId` already holds the message delivered under `requestId`, or `false` if the session does not exist. */
 	async holds(sessionId, requestId) {
@@ -11679,7 +12344,7 @@ var Runtime = class extends Service {
 	}
 	httpHost() {
 		const runtime = this;
-		const { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, setup, passes } = this;
+		const { store, sources, prompts, sessions, settings, engine, executor, health, machine, masterId, ready, sourceLinks, setup, passes, commands } = this;
 		return {
 			store,
 			sources,
@@ -11712,7 +12377,20 @@ var Runtime = class extends Service {
 				passes.request();
 			},
 			models: () => this.ctx.sessionController.modelCatalog(),
-			tower: () => readTowerMissions(runtime.masterWorkdir(), (sessionId) => runtime.sessions.active(sessionId))
+			tower: () => readTowerMissions(runtime.masterWorkdir(), (sessionId) => runtime.sessions.active(sessionId)),
+			archive: {
+				commands,
+				sessionsRoot: sessionsRoot(),
+				tmpDir: PAGE_DIR,
+				skillDir: machine.notionSkillDir,
+				archiveSession: async (id) => {
+					await this.ctx.workspaceRegistry.archiveSession(id);
+				},
+				unarchiveSession: async (id) => {
+					await this.ctx.workspaceRegistry.unarchiveSession(id);
+				},
+				archivedSessionIds: () => this.ctx.workspaceRegistry.archivedSessionIds.map(String)
+			}
 		};
 	}
 	/** Idempotent stop; concurrent or repeated calls share the same shutdown promise. */

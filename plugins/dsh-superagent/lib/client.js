@@ -57,7 +57,16 @@ window.__ModuleLoader__.load({
 			promptPartEmpty: ["refused", "The “{part}” part cannot be empty; reset it to follow its built-in text"],
 			sourceNotInstalled: ["refused", "The {source} Source kind is not installed"],
 			noLabels: ["refused", "This Source has no names to refresh"],
-			nothingToSync: ["refused", "The {source} Source's part of the Policy has nothing to sync from, or the Source is off or waiting for setup"]
+			nothingToSync: ["refused", "The {source} Source's part of the Policy has nothing to sync from, or the Source is off or waiting for setup"],
+			archiveMainSession: ["refused", "Only the worker Session of a ticket is archived to Notion, never the main Session"],
+			archiveLive: ["refused", "The worker of ticket {ticket} still runs; archive its Session once it stopped"],
+			archiveUnsettled: ["refused", "The worker of ticket {ticket} has not finished its turn; archive its Session once it reported ready, dropped, blocked or failed"],
+			archiveNoWorker: ["refused", "Ticket {ticket} has no worker Session yet"],
+			archiveNoLog: ["missing", "The stored log of the worker Session of ticket {ticket} was not found"],
+			archiveUnreadable: ["refused", "The stored log of the worker Session of ticket {ticket} could not be read"],
+			archivePreviewExpired: ["refused", "This archive preview expired or was confirmed already; preview it again"],
+			archiveUnavailable: ["refused", "Archiving to Notion is unavailable: {problem}"],
+			archiveNotArchived: ["refused", "The worker Session of ticket {ticket} is not archived"]
 		};
 		//#endregion
 		//#region src/client/api.ts
@@ -204,7 +213,7 @@ window.__ModuleLoader__.load({
 		}
 		//#endregion
 		//#region src/client/client.css?raw
-		var client_default = "/* Panel layout and local UI controls styled with DSH `--dsw-alias-*` design tokens; one rule per line. */\n.dt-page { box-sizing: border-box; height: 100%; overflow: auto; scrollbar-gutter: stable; scroll-padding: 48px 0 72px; container-type: inline-size; padding: 28px clamp(24px, 4vw, 48px) 0; color: var(--dsw-alias-label-primary); }\n/* Deployment page rendered inside DSH Plugin Manager, which owns scrolling and padding. */\n.dt-embedded { container-type: inline-size; color: var(--dsw-alias-label-primary); }\n/* Disable sticky positioning inside DSH Plugin Manager, where the host container owns scrolling and bottom padding. */\n.dt-embedded .dt-savebar { position: static; }\n.dt-page > .dt-column { max-width: 960px; margin: 0 auto; padding-bottom: 48px; display: flex; flex-direction: column; gap: 24px; }\n.dt-head { position: relative; z-index: 3; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }\n.dt-search { position: relative; width: 240px; max-width: 100%; }\n.dt-search-results { position: absolute; top: calc(100% + 6px); right: 0; width: min(560px, 90cqw); max-height: 60vh; overflow: auto; padding: 8px 16px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); box-shadow: var(--dsw-elevation-prominent); z-index: 5; display: flex; flex-direction: column; gap: 8px; }\n.dt-mark { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 25%, transparent); color: inherit; border-radius: 2px; }\n[data-platform='darwin'] .dt-page .dt-head { padding-top: var(--dsh-frame-top-clearance, 0px); }\n.dt-title { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--dsw-alias-label-secondary); }\n.dt-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }\n.dt-page .dt-tabs { overflow-x: auto; display: flex; gap: 20px; max-width: none; padding: 0; border-radius: 0; background: none; border-bottom: 0.5px solid var(--dsw-alias-border-l3); }\n.dt-segmented { width: 100%; max-width: 420px; box-sizing: border-box; display: inline-grid; gap: 2px; padding: 3px; border-radius: 9px; background: var(--dsw-alias-interactive-bg-hover); }\n.dt-form.dt-block { padding: 16px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 16px; gap: 16px; }\n.dt-block-title { display: flex; align-items: center; gap: 4px; margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; }\n.dt-section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }\n.dt-section-title { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--dsw-alias-label-secondary); }\n.dt-section-name { white-space: nowrap; }\n.dt-count { font-size: 14px; color: var(--dsw-alias-label-caption); font-variant-numeric: tabular-nums; font-weight: 400; }\n.dt-hint { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-tertiary); }\n.dt-error { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-state-error-primary); }\n.dt-banner { margin: 0; padding: 8px 12px; border-radius: 10px; font-size: 13px; line-height: 20px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent); overflow-wrap: anywhere; }\n.dt-banner.dt-danger { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }\n.dt-list { list-style: none; margin: 0 -8px; padding: 0; display: flex; flex-direction: column; gap: 2px; }\n.dt-row { position: relative; min-width: 0; border-radius: 12px; padding: 10px 8px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: flex-start; }\n.dt-row.dt-link:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-row-main { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }\n.dt-disclosure-body .dt-row-main { flex-basis: 0; }\n.dt-row-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; line-height: 20px; font-weight: 500; }\n.dt-open { max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 14px; line-height: 20px; font-weight: 500; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-open::after { content: ''; position: absolute; inset: 0; border-radius: 12px; }\n.dt-open:focus-visible { outline: none; }\n.dt-open-wrap { white-space: normal; }\n.dt-open:focus-visible::after { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }\n.dt-row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-caption); overflow-wrap: anywhere; }\n.dt-row-quote { font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }\n/* Transparent block borders preserve vertical spacing when line clamping clips padding. */\n.dt-banner:is(.dt-clamp, .dt-clamp-8) { padding-block: 0; border-block: 8px solid transparent; }\n.dt-banner-label { font-weight: 500; }\n.dt-banner .dt-md { display: inline; }\n.dt-banner .dt-md > p:first-child { display: inline; }\n.dt-row-buttons { position: relative; z-index: 1; gap: 8px; margin-top: 4px; }\n.dt-row-actions { position: relative; z-index: 1; display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; font-size: 13px; line-height: 20px; }\n.dt-dot { flex: none; margin-top: 5px; }\n.dt-inline-link { position: relative; z-index: 1; color: var(--dsw-alias-link); text-decoration: none; }\n.dt-inline-link:hover { text-decoration: underline; }\n.dt-textlink { padding: 0; border: 0; background: none; font: inherit; color: var(--dsw-alias-link); cursor: pointer; text-align: left; }\n.dt-textlink:hover { text-decoration: underline; }\n.dt-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; line-height: 20px; }\n.dt-kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: 13px; line-height: 20px; }\n.dt-kv dt { color: var(--dsw-alias-label-tertiary); }\n.dt-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }\n.dt-timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }\n.dt-event { padding: 12px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.dt-event:last-child { border-bottom: 0; }\n.dt-event.dt-highlight { background: var(--dsw-alias-interactive-bg-hover); border-radius: 8px; padding-inline: 8px; margin-inline: -8px; }\n.dt-event-text { margin: 0; font-size: 13px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }\n.dt-event-actor { font-weight: 500; color: var(--dsw-alias-label-secondary); }\n.dt-event-quiet .dt-event-text { color: var(--dsw-alias-label-tertiary); }\n.dt-flow { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }\n.dt-clamp-8 { display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }\n.dt-more { align-self: flex-start; font-size: 12px; }\n.dt-reveal { opacity: 0; }\n.dt-event:hover .dt-reveal, .dt-reveal:focus-visible { opacity: 1; }\n@media (hover: none) {\n  .dt-reveal { opacity: 1; }\n}\n.dt-event-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }\n.dt-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.dt-filters .dt-search { margin-left: auto; }\n.dt-form { display: flex; flex-direction: column; gap: 24px; }\n.dt-fieldset { display: flex; flex-direction: column; gap: inherit; min-width: 0; margin: 0; padding: 0; border: 0; }\n.dt-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 20px; min-width: 0; }\n.dt-field small { color: var(--dsw-alias-label-caption); font-size: 12px; }\n.dt-textarea { box-sizing: border-box; width: 100%; min-width: 0; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 10px; padding: 8px 12px; font: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1, transparent); resize: vertical; }\n.dt-select { box-sizing: border-box; width: 100%; min-width: 0; height: 32px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: 8px; padding: 0 28px 0 8px; text-overflow: ellipsis; font: inherit; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1, transparent); }\n.dt-textarea:focus-visible, .dt-select:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }\n.dt-mono { font-family: var(--ds-font-family-code, Menlo, monospace); font-size: 12px; overflow-wrap: anywhere; }\n.dt-detail { margin-top: 2px; color: var(--dsw-alias-label-secondary); }\n.dt-savebar .dt-error { white-space: pre-line; }\n.dt-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; font-size: 13px; }\n.dt-subhead-actions { display: inline-flex; align-items: center; gap: 4px; }\n.dt-btn-busy .dt-btn-icon svg { animation: dt-spin 1s linear infinite; }\n.dt-subhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }\n.dt-rules, .dt-changes { list-style: none; margin: 0; padding: 0; }\n.dt-field-head { display: inline-flex; align-items: center; gap: 4px; color: var(--dsw-alias-label-secondary); }\n.dt-info { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; background: none; color: var(--dsw-alias-label-caption); cursor: help; }\n.dt-info:hover, .dt-info:focus-visible { color: var(--dsw-alias-label-secondary); }\n.dt-info:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 50%; }\n.dt-tooltip { position: fixed; z-index: 1100; width: max-content; max-width: min(320px, calc(100vw - 24px)); padding: 3px 7px; border-radius: 8px; background: var(--dsw-alias-tooltip-bg); color: var(--dsw-static-neutral-bluish-00); font-size: 13px; line-height: 20px; overflow-wrap: break-word; pointer-events: none; animation: dt-tooltip-in 150ms ease-in-out; }\n@keyframes dt-tooltip-in { from { opacity: 0; } }\n.dt-rules { border-top: 0.5px solid var(--dsw-alias-border-l2); }\n.dt-rule { display: flex; align-items: flex-start; gap: 12px; padding: 6px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }\n.dt-rule > :first-child { flex: 1; min-width: 0; }\n.dt-rule-preview { flex: 1; min-width: 0; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--dsw-alias-label-caption); }\n.dt-rule-switch { margin-top: 2px; flex: none; }\n.dt-rule-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--dsw-alias-label-caption); }\n.dt-rule-dot[data-enabled] { background: var(--dsw-alias-brand-primary); }\n.dt-rule-body { display: flex; flex-direction: column; gap: 12px; padding: 8px 0 8px 28px; }\n.dt-model { display: flex; flex-direction: column; gap: 6px; }\n.dt-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }\n.dt-changes { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 20px; }\n.dt-changes li::before { content: '· '; color: var(--dsw-alias-label-caption); }\n.dt-main { display: flex; flex-direction: column; gap: 24px; min-width: 0; }\n.dt-modal.dt-glossary-modal { width: min(680px, 100%); }\n.dt-nav-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer; }\n.dt-nav-item:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-nav-item[aria-current='true'] { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); font-weight: 500; }\n.dt-nav-item:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }\n.dt-changed-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-brand-primary); flex: none; }\n.dt-add-skill { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 0.5px solid var(--dsw-alias-border-l2); }\n.dt-prompt-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }\n.dt-editor { min-height: 360px; }\n.dt-inline-select { width: auto; }\n.dt-preview-part { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 2px 12px; border-left: 2px solid var(--dsw-alias-border-l3); }\n.dt-preview-head { font-size: 13px; line-height: 20px; display: flex; align-items: baseline; gap: 8px; }\ndiv.dt-preview-head { color: var(--dsw-alias-label-secondary); }\n.dt-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 16px; min-width: 0; }\n.dt-card-head { display: flex; align-items: center; gap: 12px; min-height: 28px; }\n.dt-card-head .dt-row-main { flex: 1 1 0; min-width: 64px; }\n.dt-card-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-row-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }\n.dt-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }\n.dt-rows-item { display: grid; grid-template-columns: repeat(var(--dt-columns), minmax(0, 1fr)) auto; gap: 8px; align-items: center; }\n.dt-filter-gap { flex: 1; }\n.dt-page-head { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }\n.dt-page-head > .dt-btn { margin-left: -10px; }\n.dt-page-title { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; width: 100%; }\n.dt-page-title h2 { margin: 0; flex: 1 1 auto; min-width: 0; font-size: 20px; line-height: 28px; font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }\n.dt-status-line { margin-top: -16px; }\n.dt-plain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 20px; }\n.dt-details { display: flex; flex-direction: column; gap: 2px; border-top: 0.5px solid var(--dsw-alias-border-l2); padding-top: 8px; }\n.dt-danger-zone { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 16px; border-top: 0.5px solid var(--dsw-alias-border-l2); }\n.dt-danger-zone .dt-btn { color: var(--dsw-alias-state-error-primary); }\n.dt-md { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }\n.dt-md p, .dt-md ul, .dt-md ol { margin: 0; }\n.dt-md ul, .dt-md ol { padding-left: 20px; display: flex; flex-direction: column; gap: 2px; }\n.dt-md-heading { font-weight: 500; }\n.dt-code { font-family: var(--ds-font-family-code, Menlo, monospace); font-size: 12px; padding: 0 4px; border-radius: 4px; background: var(--dsw-alias-bg-module-platform); }\n.dt-dot-wrap { display: inline-flex; flex: none; }\n.dt-search-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n.dt-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }\n.dt-legend-title { margin: 16px 0 6px; font-size: 13px; color: var(--dsw-alias-label-tertiary); }\n.dt-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; }\n.dt-legend li { display: flex; align-items: center; gap: 6px; }\n.dt-legend .dt-dot { margin-top: 0; }\n.dt-savebar { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; padding: 12px 0; background: var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-1)); border-top: 0.5px solid var(--dsw-alias-border-l2); }\n.dt-savebar .dt-hint { margin-right: auto; }\n.dt-card > .dt-savebar, .dt-block > .dt-savebar { margin: 0 -16px -16px; padding: 12px 16px; border-radius: 0 0 16px 16px; }\n.dt-glossary { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }\n.dt-glossary th, .dt-glossary td { text-align: left; padding: 6px 8px; border-bottom: 0.5px solid var(--dsw-alias-border-l2); vertical-align: top; }\n.dt-glossary th { color: var(--dsw-alias-label-tertiary); font-weight: 400; }\n.dt-glossary th.dt-glossary-group { color: var(--dsw-alias-label-secondary); font-weight: 600; padding-top: 14px; }\n.dt-glossary th:nth-child(-n+2), .dt-glossary td:nth-child(-n+2) { white-space: nowrap; }\n.dt-values { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 16px 0 0; font-size: 13px; }\n.dt-values dt { color: var(--dsw-alias-label-tertiary); }\n.dt-values dd { margin: 0; }\n.dt-pre { margin: 0; padding: 12px; border-radius: 10px; background: var(--dsw-alias-bg-module-platform); font-family: var(--ds-font-family-code, Menlo, monospace); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow: auto; }\n.dt-pre ins { background: color-mix(in srgb, var(--dsw-alias-state-success-primary, green) 18%, transparent); text-decoration: none; }\n.dt-pre del { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 18%, transparent); text-decoration: none; }\n.dt-prompt { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; align-items: start; }\n.dt-prompt-nav { display: flex; flex-direction: column; gap: 2px; }\n.dt-prompt-nav button { justify-content: flex-start; }\n.dt-disclosure-body { padding: 8px 0 8px 28px; display: flex; flex-direction: column; gap: 8px; }\n@container (max-width: 640px) {\n  .dt-tab { padding: 0 8px; font-size: 13px; }\n  .dt-segment { padding: 0 10px; }\n  .dt-head { align-items: center; }\n  .dt-search-results { right: auto; left: 0; width: 100%; }\n  .dt-page-title h2 { font-size: 17px; line-height: 24px; }\n  .dt-status-line { margin-top: -12px; }\n  .dt-page .dt-tabs { display: flex; flex-wrap: nowrap; scrollbar-width: thin; }\n  .dt-page .dt-tab { flex: none; }\n  .dt-page .dt-tabs[data-more='end'] { mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }\n  .dt-page .dt-tabs[data-more='start'] { mask-image: linear-gradient(to right, transparent, #000 40px); }\n  .dt-page .dt-tabs[data-more='both'] { mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); }\n  .dt-kv { grid-template-columns: 1fr; gap: 2px; }\n  .dt-grid3, .dt-prompt { grid-template-columns: 1fr; }\n  .dt-search { width: 100%; }\n  .dt-filters .dt-search { margin-left: 0; }\n}\n/* Local UI primitive styles (see controls.tsx). */\n.dt-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: none; border-radius: 18px; cursor: pointer; font: inherit; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); background: transparent; padding: 0 14px; white-space: nowrap; }\n.dt-btn:disabled { cursor: not-allowed; opacity: 0.4; }\n.dt-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }\n.dt-btn-md { height: 36px; }\n.dt-btn-sm { height: 28px; font-size: 12px; line-height: 18px; padding: 0 10px; border-radius: 14px; }\n.dt-btn-primary { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }\n.dt-btn-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }\n.dt-btn-ghost:hover:not(:disabled), .dt-btn-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-btn-ghost:active:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); }\n.dt-btn-outline { border: 0.5px solid var(--dsw-alias-border-l3); }\n.dt-btn-icon { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; }\n.dt-tag { display: inline-flex; align-items: center; border-radius: 999px; padding: 1px 8px; font-size: 11px; line-height: 17px; font-weight: 500; white-space: nowrap; }\n.dt-tag[data-tone='outline'] { border: 0.5px solid var(--dsw-alias-border-l4); color: var(--dsw-alias-label-tertiary); }\n.dt-tag[data-tone='neutral'] { background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-secondary); }\n.dt-tag[data-tone='quiet'] { color: var(--dsw-alias-label-tertiary); }\n.dt-tag[data-tone='success'] { background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent); color: var(--dsw-alias-state-success-primary); }\n.dt-tag[data-tone='info'] { background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent); color: var(--dsw-alias-state-business-primary); }\n.dt-tag[data-tone='warning'] { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent); color: var(--dsw-alias-state-warn-primary); }\n.dt-tag[data-tone='danger'] { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); color: var(--dsw-alias-state-error-primary); }\n.dt-pill { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: none; border-radius: 12px; font: inherit; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); cursor: pointer; }\n.dt-pill:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-pill-active, .dt-pill-active:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-button-ghost-active-fill); box-shadow: inset 0 0 0 1px var(--dsw-alias-button-ghost-active-border); }\n.dt-tabs { display: grid; padding: 4px; border-radius: 12px; background: var(--dsw-alias-bg-module-platform); }\n.dt-tab { box-sizing: border-box; height: 34px; padding: 0 12px; border: 0.5px solid transparent; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 14px; line-height: 20px; white-space: nowrap; cursor: pointer; transition: color 180ms ease, background 180ms ease; }\n.dt-tab:hover { color: var(--dsw-alias-label-primary); }\n.dt-tab[aria-selected='true'] { color: var(--dsw-alias-label-primary); font-weight: 600; background: var(--dsw-alias-bg-layer-3); border-color: var(--dsw-alias-border-l3); }\n.dt-tab:focus-visible { outline: none; text-decoration: underline; text-underline-offset: 4px; }\n.dt-segment { height: 28px; padding: 0 16px; border: 0; border-radius: 7px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: color 120ms ease, background 160ms ease; }\n.dt-segment:hover:not(:disabled), .dt-segment[aria-selected='true'] { color: var(--dsw-alias-label-primary); }\n.dt-segment[aria-selected='true'] { background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-soft); }\n.dt-segment:disabled { cursor: default; opacity: 0.4; }\n.dt-segment:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }\n.dt-input { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; height: 32px; min-width: 0; padding: 0 8px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }\n.dt-input:focus-within { border-color: var(--dsw-alias-brand-primary); }\n.dt-input-icon { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; color: var(--dsw-alias-label-tertiary); }\n.dt-input input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; font: inherit; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); }\n.dt-input input::placeholder { color: var(--dsw-alias-label-dimmed); }\n.dt-input input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }\n.dt-field .dt-input, .dt-search .dt-input, .dt-add-skill .dt-input { display: flex; width: 100%; }\n.dt-switch { box-sizing: border-box; flex: 0 0 auto; width: 36px; height: 20px; padding: 2px; border: 0; border-radius: 10px; background: var(--dsw-alias-border-l3); cursor: pointer; }\n.dt-switch[aria-checked='true'] { background: var(--dsw-alias-brand-primary); }\n.dt-switch:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }\n.dt-switch-thumb { display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--dsw-alias-label-primary-foreground); transition: transform 120ms ease; }\n.dt-switch[aria-checked='true'] .dt-switch-thumb { transform: translateX(16px); }\n.dt-state-dot { position: relative; display: inline-block; flex: none; width: 10px; height: 10px; color: var(--dsw-alias-state-idle-primary); }\n.dt-state-dot::after { content: ''; position: absolute; inset: 20%; border-radius: 50%; background: currentColor; }\n.dt-state-dot[data-state='done'] { color: var(--dsw-alias-state-success-primary); }\n.dt-state-dot[data-state='warning'] { color: var(--dsw-alias-state-warn-primary); }\n.dt-state-dot[data-state='error'] { color: var(--dsw-alias-state-error-primary); }\n.dt-spinner { flex: none; color: var(--dsw-alias-label-tertiary); }\n.dt-spinner g { transform-origin: center; animation: dt-spin 1.5s linear infinite; }\n.dt-spinner circle { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }\n.dt-spinner circle:first-child { opacity: 0.25; }\n.dt-spinner circle:last-child { stroke-dasharray: 18 150; }\n@keyframes dt-spin { to { transform: rotate(360deg); } }\n.dt-disclosure-row { display: flex; align-items: center; gap: 4px; min-height: 28px; min-width: 0; border-radius: 8px; cursor: pointer; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }\n.dt-disclosure-row:hover { color: var(--dsw-alias-label-primary); }\n.dt-disclosure-row:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }\n.dt-disclosure-lead { position: relative; display: inline-flex; flex: none; width: 24px; height: 24px; align-items: center; justify-content: center; }\n.dt-disclosure-icon { display: inline-flex; align-items: center; justify-content: center; }\n.dt-disclosure-chevron { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; }\n.dt-disclosure-row:hover .dt-disclosure-icon, .dt-disclosure[data-open] .dt-disclosure-icon { visibility: hidden; }\n.dt-disclosure-row:hover .dt-disclosure-chevron, .dt-disclosure[data-open] .dt-disclosure-chevron { display: inline-flex; }\n.dt-disclosure-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-modal-root { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: max(24px, var(--dsh-frame-top-clearance, 24px)) 24px; }\n.dt-modal-mask { position: absolute; inset: 0; background: var(--dsw-alias-bg-mask-1); backdrop-filter: var(--dsw-mask-blur); }\n.dt-modal { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 20px; width: min(380px, 100%); max-height: 100%; padding: 0 0 24px; overflow: hidden; border-radius: 24px; background: var(--dsw-alias-bg-layer-2); box-shadow: var(--dsw-elevation-prominent); color: var(--dsw-alias-label-primary); outline: none; }\n.dt-modal-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 22px 14px 0 24px; }\n.dt-modal-header h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; }\n.dt-modal-close { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: none; border-radius: 8px; background: transparent; cursor: pointer; color: var(--dsw-alias-label-secondary); }\n.dt-modal-close:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-modal-description { margin: -8px 0 0; padding: 0 24px; font-size: 14px; line-height: 22px; }\n.dt-modal-body { min-width: 0; min-height: 0; overflow: auto; padding: 0 24px; }\n.dt-modal-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 24px; }\n.dt-toast { position: fixed; top: 40px; left: 50%; z-index: 1100; pointer-events: none; width: max-content; max-width: min(640px, calc(100vw - 48px)); padding: 12px 16px; border-radius: 14px; background: var(--dsw-alias-toast-bg); color: var(--dsw-static-neutral-bluish-00); font-size: 14px; line-height: 22px; box-shadow: var(--dsw-shadow-lv3); transform: translateX(-50%); animation: dt-toast-in 160ms ease-out, dt-toast-fade 1000ms ease var(--dt-toast-hold, 3000ms) forwards; }\n@keyframes dt-toast-in { from { opacity: 0; transform: translate(-50%, -6px); } to { opacity: 1; transform: translate(-50%, 0); } }\n@keyframes dt-toast-fade { to { opacity: 0; visibility: hidden; } }\n@media (prefers-reduced-motion: reduce) {\n  .dt-tab, .dt-segment, .dt-switch-thumb, .dt-spinner g, .dt-btn-busy .dt-btn-icon svg, .dt-tooltip { transition: none; animation: none; }\n  .dt-toast { animation: dt-toast-fade 1000ms ease var(--dt-toast-hold, 3000ms) forwards; }\n}\n.dt-page .dt-tab { height: 34px; padding: 0 2px; border: 0; border-radius: 0; color: var(--dsw-alias-label-tertiary); font-size: 14px; }\n.dt-page .dt-tab[aria-selected='true'] { background: none; color: var(--dsw-alias-label-primary); font-weight: 500; box-shadow: inset 0 -1.5px 0 var(--dsw-alias-label-primary); }\n.dt-status-head { display: flex; align-items: center; gap: 8px; }\n.dt-status-title { margin: 0; flex: 1; display: flex; align-items: center; gap: 4px; font-size: 15px; line-height: 22px; font-weight: 600; }\n.dt-status-text { margin-left: auto; flex: none; font-size: 12px; font-weight: 400; color: var(--dsw-alias-label-secondary); }\n.dt-status-line .dt-status-text { margin-left: 0; }\n.dt-status-text[data-state='warning'] { color: var(--dsw-alias-state-warn-primary); }\n.dt-status-text[data-state='error'] { color: var(--dsw-alias-state-error-primary); }\n.dt-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n.dt-lv { white-space: nowrap; }\n.dt-lv-label { color: var(--dsw-alias-label-caption); }\n.dt-lv-value { color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }\n.dt-chip { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 6px; overflow: hidden; font-size: 11px; line-height: 18px; color: var(--dsw-alias-label-secondary); }\n.dt-chip-source { padding: 0 6px; color: var(--dsw-alias-label-tertiary); background: var(--dsw-alias-bg-module-platform); }\n.dt-chip-fact { padding: 0 6px; border-left: 0.5px solid var(--dsw-alias-border-l3); white-space: nowrap; }\n.dt-chip-label { margin-right: 4px; color: var(--dsw-alias-label-caption); }\n.dt-chip-link { position: relative; z-index: 1; text-decoration: none; cursor: pointer; transition: border-color 120ms ease; }\n.dt-chip-link:hover { border-color: var(--dsw-alias-brand-primary); }\n.dt-chip-link:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }\n.dt-chip-open { display: inline-flex; align-items: center; padding: 0 5px; border-left: 0.5px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-brand-primary); }\n.dt-chip-problem, .dt-chip-problem .dt-chip-label { color: var(--dsw-alias-state-error-primary); }\n.dt-cards { gap: 8px; }\n.dt-att .dt-inline-link { font-size: 13px; font-weight: 500; }\n.dt-list > .dt-att { margin: 2px 8px; }\n.dt-att { padding: 10px 12px 10px 16px; border: 0; border-radius: 0; border-bottom: 0.5px solid var(--dsw-alias-border-l3); }\n.dt-att::before { content: ''; position: absolute; left: 6px; top: 10px; bottom: 10px; width: 2px; border-radius: 1px; background: var(--dsw-alias-state-warn-primary); opacity: 0.7; }\n.dt-att-error::before { background: var(--dsw-alias-state-error-primary); }\n.dt-att-what { font-size: 12px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-state-warn-primary); }\n.dt-att-error .dt-att-what, .dt-att-error .dt-att-what .dt-open { color: var(--dsw-alias-state-error-primary); }\n.dt-stats { display: flex; flex-wrap: wrap; gap: 6px 20px; }\n.dt-stat { display: inline-flex; align-items: baseline; gap: 6px; font-size: 12px; color: var(--dsw-alias-label-caption); }\n.dt-stat-value { font-size: 14px; font-weight: 500; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }\n.dt-more-link { font-size: 12px; font-weight: 400; }\n.dt-settings { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 24px; align-items: start; }\n.dt-settings-nav { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; }\n.dt-settings-link { padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }\n.dt-settings-link:hover { color: var(--dsw-alias-label-primary); }\n.dt-settings-link[aria-current='page'] { background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-primary); font-weight: 500; }\n.dt-settings-link[data-stage] + .dt-settings-link:not([data-stage]) { margin-top: 10px; }\n.dt-settings-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }\n.dt-settings-title { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }\n.dt-subtabs { display: flex; gap: 16px; border-bottom: 0.5px solid var(--dsw-alias-border-l3); }\n.dt-subtab { padding: 0 0 6px; border: 0; background: none; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 13px; cursor: pointer; }\n.dt-subtab[aria-selected='true'] { color: var(--dsw-alias-label-primary); font-weight: 500; box-shadow: inset 0 -1.5px 0 var(--dsw-alias-label-primary); }\n.dt-part { display: flex; flex-direction: column; gap: 12px; }\n.dt-rows-summary { text-align: left; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }\n.dt-table { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 18px; }\n.dt-table th { text-align: left; font-weight: 400; color: var(--dsw-alias-label-caption); padding: 2px 8px 2px 0; }\n.dt-table td { padding: 4px 8px 4px 0; border-top: 0.5px solid var(--dsw-alias-border-l3); vertical-align: top; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }\n@container (max-width: 640px) {\n  .dt-settings { grid-template-columns: 1fr; gap: 12px; }\n  .dt-settings-nav { position: static; flex-direction: row; flex-wrap: wrap; }\n  .dt-settings-link[data-stage] + .dt-settings-link:not([data-stage]) { margin-top: 0; }\n  .dt-page .dt-tabs { gap: 14px; }\n}\n.dt-list > .dt-ticket { display: grid; grid-template-columns: 112px minmax(0, 1fr); column-gap: 12px; align-items: start; margin: 0; padding: 12px 8px 12px 18px; border-radius: 0; border-bottom: 0.5px solid var(--dsw-alias-border-l3); }\n.dt-list > .dt-ticket[data-state]::before { content: ''; position: absolute; left: 6px; top: 12px; bottom: 12px; width: 2px; border-radius: 1px; background: var(--dsw-alias-state-warn-primary); opacity: 0.7; }\n.dt-list > .dt-ticket[data-state='error']::before { background: var(--dsw-alias-state-error-primary); }\n.dt-ticket-stage { align-self: stretch; padding-top: 1px; border-right: 0.5px solid var(--dsw-alias-border-l3); }\n.dt-ticket-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }\n.dt-ticket-body .dt-row-title .dt-open { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-ticket-meta { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }\n.dt-ticket-meta .dt-chip { flex: none; }\n.dt-ticket-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-primary); }\n.dt-ticket-note-error { color: var(--dsw-alias-state-error-primary); }\n.dt-ticket-actions { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; min-height: 30px; margin-top: 2px; }\n/* Pass pointer events through action containers to the row link, keeping only child controls interactive. */\n.dt-ticket-actions, .dt-row-buttons, .dt-row-actions { pointer-events: none; }\n.dt-ticket-actions > *, .dt-row-buttons > *, .dt-row-actions > * { pointer-events: auto; }\n.dt-line { min-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.dt-row-meta.dt-line { flex-wrap: nowrap; }\n.dt-line-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-error-text { color: var(--dsw-alias-state-error-primary); }\n.dt-stage { display: inline-flex; align-items: flex-start; gap: 5px; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-label-secondary); }\n.dt-stage svg { flex: none; margin-top: 2px; }\n.dt-stage[data-state='warning'] { color: var(--dsw-alias-state-warn-primary); }\n.dt-stage[data-state='error'] { color: var(--dsw-alias-state-error-primary); }\n.dt-stage[data-state='ongoing'] { color: var(--dsw-alias-state-business-primary); }\n.dt-icon-link { display: inline-flex; align-items: center; gap: 4px; }\na.dt-btn, a.dt-btn:hover { text-decoration: none; }\n.dt-section-icon { display: inline-flex; align-self: center; color: var(--dsw-alias-label-tertiary); }\n.dt-trigger-link { display: flex; flex-direction: column; gap: 2px; width: 100%; margin: -4px 0 -4px -8px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }\n.dt-trigger-link:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-trigger-link:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }\n.dt-trigger-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }\n.dt-kv-stack { display: flex; flex-direction: column; gap: 2px; min-width: 0; }\n.dt-banner-actions { margin-top: 6px; }\n@container (max-width: 640px) {\n  .dt-list > .dt-ticket { grid-template-columns: 1fr; row-gap: 4px; }\n  .dt-ticket-stage { border-right: 0; }\n}\n.dt-nav-group { margin: 10px 10px 2px; font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary); }\n.dt-nav-group:first-child { margin-top: 0; }\n.dt-prompt-nav .dt-nav-item { flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }\n.dt-nav-item > span { display: inline-flex; align-items: center; gap: 6px; }\n.dt-nav-item small { font-size: 12px; line-height: 18px; font-weight: 400; color: var(--dsw-alias-label-caption); }\n.dt-preview-part[data-editable] { border-left-color: var(--dsw-alias-brand-primary); }\n.dt-preview-head b { font-weight: 500; }\n.dt-preview-head > span { font-size: 12px; color: var(--dsw-alias-label-caption); }\n.dt-changed-tag { margin-left: 6px; padding: 0 5px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 4px; font-size: 11px; line-height: 16px; font-weight: 400; color: var(--dsw-alias-label-secondary); }\n.dt-updated-tag { border-color: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-state-warn-primary); }\n.dt-default-updated { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 2px 12px; border-left: 2px solid var(--dsw-alias-state-warn-primary); }\n.dt-diff-fold { color: var(--dsw-alias-label-caption); font-style: italic; }\n.dt-compare { margin-left: auto; }\n.dt-admission th { white-space: nowrap; }\n.dt-admission thead tr:first-child th:not(:first-child) { color: var(--dsw-alias-label-secondary); font-weight: 500; }\n.dt-admission td { vertical-align: middle; }\n.dt-admission-scope { color: var(--dsw-alias-label-primary); font-size: 13px; }\n.dt-admission-scope small { display: block; font-size: 11px; color: var(--dsw-alias-label-caption); }\n.dt-admission-na { color: var(--dsw-alias-label-caption); }\n.dt-admission-cell { display: flex; align-items: center; gap: 4px; }\n.dt-admission-cell .dt-select { flex: 1; min-width: 0; }\n.dt-admission-slot { display: inline-flex; flex: none; width: 16px; }\n.dt-info-warn { color: var(--dsw-alias-state-warn-primary); }\n.dt-field-segmented { max-width: 240px; }\n/* Task dock above the main Session's composer */\n.dt-dock { position: relative; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px; padding: 6px 8px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }\n.dt-dock-head { display: flex; align-items: center; gap: 8px; min-width: 0; }\n.dt-dock-toggle { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 4px 6px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; cursor: pointer; }\n.dt-dock-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-dock-toggle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }\n.dt-dock-title { font-weight: 500; white-space: nowrap; }\n.dt-dock-count { min-width: 18px; height: 18px; box-sizing: border-box; padding: 0 5px; border-radius: 9px; background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font-size: 11px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }\n.dt-dock-summary { display: flex; flex-wrap: wrap; gap: 2px 10px; min-width: 0; color: var(--dsw-alias-label-caption); }\n.dt-dock-spacer { flex: 1; }\n.dt-dock-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 6px; max-height: 264px; margin: 0; padding: 1px; list-style: none; overflow: auto; scrollbar-gutter: stable; }\n.dt-dock-tool { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--dsw-alias-label-secondary); }\n.dt-canvas-running { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--dsw-alias-label-secondary); }\n.dt-dock-card { position: relative; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--dsw-alias-bg-module-platform); }\n.dt-dock-card[data-tone='danger'] { box-shadow: inset 2px 0 0 var(--dsw-alias-state-error-primary); }\n.dt-dock-card[data-tone='warning'] { box-shadow: inset 2px 0 0 var(--dsw-alias-state-warn-primary); }\n.dt-dock-card[data-tone='info'] { box-shadow: inset 2px 0 0 var(--dsw-alias-state-business-primary); }\n.dt-dock-card[data-selected] { outline: 1.5px solid var(--dsw-alias-brand-primary); outline-offset: -1.5px; }\n.dt-dock-top { display: flex; align-items: center; gap: 8px; min-width: 0; }\n.dt-dock-check { flex: none; margin: 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }\n.dt-dock-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-primary); font-weight: 500; }\n.dt-dock-line { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 22px; }\n.dt-dock-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-dock-ratio { flex: none; color: var(--dsw-alias-label-primary); font-weight: 600; font-variant-numeric: tabular-nums; }\n.dt-dock-meta { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 22px; color: var(--dsw-alias-label-caption); }\n.dt-dock-live { display: inline-flex; align-items: center; gap: 4px; }\n.dt-dock-open { padding: 0; border: 0; background: transparent; color: var(--dsw-alias-link); font: inherit; cursor: pointer; }\n.dt-dock-open:hover { text-decoration: underline; }\n.dt-dock-ask { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; padding: 6px 8px; border-radius: 10px; background: var(--dsw-alias-bg-module-platform); }\n.dt-dock-target { flex: none; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-primary); }\n.dt-dock-question { flex: 1; min-width: 160px; }\n.dt-dock-notice { flex-basis: 100%; color: var(--dsw-alias-state-warn-primary); }\n/* Task canvas: a page of its own */\n.dt-canvas { position: relative; height: 100%; box-sizing: border-box; overflow: hidden; background-color: var(--dsw-alias-bg-base); background-image: radial-gradient(circle, var(--dsw-alias-border-l3) 1px, transparent 1px); background-repeat: repeat; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; user-select: none; cursor: grab; touch-action: none; }\n.dt-canvas:active { cursor: grabbing; }\n.dt-canvas-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }\n.dt-canvas-lane { position: absolute; position: absolute; top: 0; box-sizing: border-box; min-height: 720px; padding: 16px 0 64px; border: 0.5px dashed var(--dsw-alias-border-l3); border-radius: 14px; background: var(--dsw-alias-bg-layer-1); z-index: 1; }\n.dt-canvas-kids { margin: 6px 0 0; padding: 0 0 0 10px; list-style: none; border-left: 1px dashed var(--dsw-alias-separator-secondary); }\n.dt-canvas-kid { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dsw-alias-label-secondary); }\n.dt-canvas-kid-origin { margin-left: auto; opacity: .75; }\n.dt-canvas-group { margin: 18px 0 0; font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary); }\n.dt-canvas-card[data-kind=child] { border-style: dashed; }\n.dt-canvas-lane-title { margin: 0 0 8px; padding: 2px 14px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-stack { display: flex; flex-direction: column; gap: 12px; padding: 0 14px; }\n.dt-canvas-card { position: relative; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); box-shadow: var(--dsw-elevation-soft); cursor: default; user-select: text; }\n.dt-canvas-card[data-picked] { border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 2px var(--dsw-alias-brand-primary); }\n.dt-canvas-card[data-tone='danger'] { border-left: 3px solid var(--dsw-alias-state-error-primary); }\n.dt-canvas-card[data-tone='warning'] { border-left: 3px solid var(--dsw-alias-state-warn-primary); }\n.dt-canvas-card[data-tone='info'] { border-left: 3px solid var(--dsw-alias-state-business-primary); }\n.dt-canvas-card-quiet { align-items: flex-start; border-style: dashed; background: transparent; box-shadow: none; }\n.dt-canvas-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }\n.dt-canvas-card-head .dt-tag { flex: none; }\n.dt-canvas-card-title { display: inline-flex; align-items: center; gap: 6px; flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); }\n.dt-canvas-handle { cursor: grab; }\n.dt-canvas-handle:active { cursor: grabbing; }\n.dt-canvas-handle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 4px; }\n.dt-canvas-check { flex: none; margin: 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }\n.dt-canvas-state { flex: none; color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-subhead { margin: 4px 0 0; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 0; color: var(--dsw-alias-label-caption); }\n.dt-canvas-live { display: inline-flex; align-items: center; gap: 4px; }\n.dt-canvas-thread { display: flex; flex-direction: column; gap: 8px; max-height: 240px; margin: 0; padding: 0; list-style: none; overflow: auto; }\n.dt-canvas-thread li { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 8px; background: var(--dsw-alias-bg-layer-3); }\n.dt-canvas-thread li[data-role='operator'] { background: var(--dsw-alias-bg-module-platform); }\n.dt-canvas-speaker { display: flex; justify-content: space-between; gap: 8px; color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }\n.dt-canvas-quiet { margin: 0; color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-card-foot { display: flex; justify-content: flex-end; gap: 8px; }\n.dt-canvas-composer-about { margin: 0; padding: 4px 8px; border-radius: 6px; background: var(--dsw-alias-bg-module-platform); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-primary); }\n.dt-canvas-composer-about[data-none] { color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-composer-row { display: flex; align-items: center; gap: 6px; }\n.dt-canvas-picker { width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); position: absolute; }\n.dt-canvas-card[data-drop] { outline: 2px dashed var(--dsw-alias-brand-primary); outline-offset: -4px; }\n.dt-canvas-files { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }\n.dt-canvas-file { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }\n.dt-canvas-file-preview { width: 28px; height: 28px; flex: none; border-radius: 4px; object-fit: cover; }\n.dt-canvas-file-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-canvas-files-line { color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-composer-input { box-sizing: border-box; width: 100%; min-height: 84px; resize: vertical; padding: 8px 10px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); font: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); }\n.dt-canvas-composer-input:focus { outline: none; border-color: var(--dsw-alias-brand-primary); }\n.dt-canvas-composer-input::placeholder { color: var(--dsw-alias-label-dimmed); }\n.dt-canvas-progress { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; }\n.dt-canvas-ratio { flex: none; color: var(--dsw-alias-label-primary); font-weight: 600; font-variant-numeric: tabular-nums; }\n.dt-canvas-edges { position: absolute; inset: 0; z-index: 0; pointer-events: none; }\n\n.dt-canvas-edge { fill: none; stroke: var(--dsw-alias-label-tertiary); stroke-width: 1.5; }\n.dt-canvas-edge-ask, .dt-canvas-line[data-kind='ask'] .dt-canvas-edge { stroke: var(--dsw-alias-brand-primary); stroke-dasharray: 5 4; }\n#dt-canvas-arrow path { fill: var(--dsw-alias-label-tertiary); }\n#dt-canvas-arrow-ask path { fill: var(--dsw-alias-brand-primary); }\n.dt-canvas-edge-label { font-size: 11px; fill: var(--dsw-alias-label-tertiary); text-anchor: start; paint-order: stroke; stroke: var(--dsw-alias-bg-l1); stroke-width: 3px; }\n.dt-canvas-line[data-kind='ask'] .dt-canvas-edge-label { fill: var(--dsw-alias-brand-primary); }\n.dt-canvas-legend { position: absolute; left: 16px; top: 16px; z-index: 2; max-width: 320px; padding: 10px 12px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-soft); cursor: default; }\n.dt-canvas-legend-title { margin: 0 0 6px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--dsw-alias-label-primary); }\n.dt-canvas-legend ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }\n.dt-canvas-legend li { display: flex; align-items: center; gap: 6px; }\n.dt-canvas-tools { position: absolute; right: 16px; top: 16px; z-index: 2; display: flex; flex-direction: column; overflow: hidden; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-soft); cursor: default; }\n.dt-canvas-tool { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; background: transparent; color: var(--dsw-alias-label-primary); cursor: pointer; }\n.dt-canvas-tool:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-canvas-tool:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }\n.dt-canvas-load { position: absolute; right: 56px; top: 16px; z-index: 2; margin: 0; padding: 5px 10px; border-radius: 999px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-tertiary); cursor: default; }\n.dt-canvas-load:empty { display: none; }\n.dt-canvas-minimap { position: absolute; right: 16px; bottom: 64px; z-index: 2; box-sizing: border-box; width: 200px; height: 136px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; cursor: pointer; }\n.dt-canvas-mini-lane { position: absolute; box-sizing: border-box; border: 0.5px dashed var(--dsw-alias-border-l3); border-radius: 2px; background: var(--dsw-alias-bg-layer-1); }\n.dt-canvas-mini-node { position: absolute; box-sizing: border-box; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 2px; background: var(--dsw-alias-bg-layer-3); }\n.dt-canvas-mini-node[data-picked] { background: var(--dsw-alias-brand-primary); }\n.dt-canvas-mini-view { position: absolute; box-sizing: border-box; border: 1px solid var(--dsw-alias-brand-primary); border-radius: 2px; }\n.dt-canvas-bar { position: absolute; left: 50%; bottom: 16px; z-index: 2; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: calc(100% - 260px); padding: 6px 8px 6px 14px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 22px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-prominent); white-space: nowrap; cursor: default; }\n.dt-canvas-bar-title { color: var(--dsw-alias-label-primary); font-weight: 600; }\n.dt-canvas-bar-lanes { color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-bar-sum { display: inline-flex; align-items: center; gap: 6px; }\n.dt-dock-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-tertiary); }\n";
+		var client_default = "/* Panel layout and local UI controls styled with DSH `--dsw-alias-*` design tokens; one rule per line. */\n.dt-page { box-sizing: border-box; height: 100%; overflow: auto; scrollbar-gutter: stable; scroll-padding: 48px 0 72px; container-type: inline-size; padding: 28px clamp(24px, 4vw, 48px) 0; color: var(--dsw-alias-label-primary); }\n/* Deployment page rendered inside DSH Plugin Manager, which owns scrolling and padding. */\n.dt-embedded { container-type: inline-size; color: var(--dsw-alias-label-primary); }\n/* Disable sticky positioning inside DSH Plugin Manager, where the host container owns scrolling and bottom padding. */\n.dt-embedded .dt-savebar { position: static; }\n.dt-page > .dt-column { max-width: 960px; margin: 0 auto; padding-bottom: 48px; display: flex; flex-direction: column; gap: 24px; }\n.dt-head { position: relative; z-index: 3; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }\n.dt-search { position: relative; width: 240px; max-width: 100%; }\n.dt-search-results { position: absolute; top: calc(100% + 6px); right: 0; width: min(560px, 90cqw); max-height: 60vh; overflow: auto; padding: 8px 16px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); box-shadow: var(--dsw-elevation-prominent); z-index: 5; display: flex; flex-direction: column; gap: 8px; }\n.dt-mark { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 25%, transparent); color: inherit; border-radius: 2px; }\n[data-platform='darwin'] .dt-page .dt-head { padding-top: var(--dsh-frame-top-clearance, 0px); }\n.dt-title { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; color: var(--dsw-alias-label-secondary); }\n.dt-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }\n.dt-page .dt-tabs { overflow-x: auto; display: flex; gap: 20px; max-width: none; padding: 0; border-radius: 0; background: none; border-bottom: 0.5px solid var(--dsw-alias-border-l3); }\n.dt-segmented { width: 100%; max-width: 420px; box-sizing: border-box; display: inline-grid; gap: 2px; padding: 3px; border-radius: 9px; background: var(--dsw-alias-interactive-bg-hover); }\n.dt-form.dt-block { padding: 16px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 16px; gap: 16px; }\n.dt-block-title { display: flex; align-items: center; gap: 4px; margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; }\n.dt-section { display: flex; flex-direction: column; gap: 8px; min-width: 0; }\n.dt-section-title { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--dsw-alias-label-secondary); }\n.dt-section-name { white-space: nowrap; }\n.dt-count { font-size: 14px; color: var(--dsw-alias-label-caption); font-variant-numeric: tabular-nums; font-weight: 400; }\n.dt-hint { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-tertiary); }\n.dt-error { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-state-error-primary); }\n.dt-banner { margin: 0; padding: 8px 12px; border-radius: 10px; font-size: 13px; line-height: 20px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 10%, transparent); overflow-wrap: anywhere; }\n.dt-banner.dt-danger { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }\n.dt-list { list-style: none; margin: 0 -8px; padding: 0; display: flex; flex-direction: column; gap: 2px; }\n.dt-row { position: relative; min-width: 0; border-radius: 12px; padding: 10px 8px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: flex-start; }\n.dt-row.dt-link:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-row-main { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }\n.dt-disclosure-body .dt-row-main { flex-basis: 0; }\n.dt-row-title { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; line-height: 20px; font-weight: 500; }\n.dt-open { max-width: 100%; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 14px; line-height: 20px; font-weight: 500; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-open::after { content: ''; position: absolute; inset: 0; border-radius: 12px; }\n.dt-open:focus-visible { outline: none; }\n.dt-open-wrap { white-space: normal; }\n.dt-open:focus-visible::after { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }\n.dt-row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-caption); overflow-wrap: anywhere; }\n.dt-row-quote { font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }\n/* Transparent block borders preserve vertical spacing when line clamping clips padding. */\n.dt-banner:is(.dt-clamp, .dt-clamp-8) { padding-block: 0; border-block: 8px solid transparent; }\n.dt-banner-label { font-weight: 500; }\n.dt-banner .dt-md { display: inline; }\n.dt-banner .dt-md > p:first-child { display: inline; }\n.dt-row-buttons { position: relative; z-index: 1; gap: 8px; margin-top: 4px; }\n.dt-row-actions { position: relative; z-index: 1; display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; font-size: 13px; line-height: 20px; }\n.dt-dot { flex: none; margin-top: 5px; }\n.dt-inline-link { position: relative; z-index: 1; color: var(--dsw-alias-link); text-decoration: none; }\n.dt-inline-link:hover { text-decoration: underline; }\n.dt-textlink { padding: 0; border: 0; background: none; font: inherit; color: var(--dsw-alias-link); cursor: pointer; text-align: left; }\n.dt-textlink:hover { text-decoration: underline; }\n.dt-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; line-height: 20px; }\n.dt-kv { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; font-size: 13px; line-height: 20px; }\n.dt-kv dt { color: var(--dsw-alias-label-tertiary); }\n.dt-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }\n.dt-timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }\n.dt-event { padding: 12px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); display: flex; flex-direction: column; gap: 6px; min-width: 0; }\n.dt-event:last-child { border-bottom: 0; }\n.dt-event.dt-highlight { background: var(--dsw-alias-interactive-bg-hover); border-radius: 8px; padding-inline: 8px; margin-inline: -8px; }\n.dt-event-text { margin: 0; font-size: 13px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }\n.dt-event-actor { font-weight: 500; color: var(--dsw-alias-label-secondary); }\n.dt-event-quiet .dt-event-text { color: var(--dsw-alias-label-tertiary); }\n.dt-flow { margin: 0; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }\n.dt-clamp-8 { display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }\n.dt-more { align-self: flex-start; font-size: 12px; }\n.dt-reveal { opacity: 0; }\n.dt-event:hover .dt-reveal, .dt-reveal:focus-visible { opacity: 1; }\n@media (hover: none) {\n  .dt-reveal { opacity: 1; }\n}\n.dt-event-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }\n.dt-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }\n.dt-filters .dt-search { margin-left: auto; }\n.dt-form { display: flex; flex-direction: column; gap: 24px; }\n.dt-fieldset { display: flex; flex-direction: column; gap: inherit; min-width: 0; margin: 0; padding: 0; border: 0; }\n.dt-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 20px; min-width: 0; }\n.dt-field small { color: var(--dsw-alias-label-caption); font-size: 12px; }\n.dt-textarea { box-sizing: border-box; width: 100%; min-width: 0; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 10px; padding: 8px 12px; font: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1, transparent); resize: vertical; }\n.dt-select { box-sizing: border-box; width: 100%; min-width: 0; height: 32px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: 8px; padding: 0 28px 0 8px; text-overflow: ellipsis; font: inherit; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1, transparent); }\n.dt-textarea:focus-visible, .dt-select:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }\n.dt-mono { font-family: var(--ds-font-family-code, Menlo, monospace); font-size: 12px; overflow-wrap: anywhere; }\n.dt-detail { margin-top: 2px; color: var(--dsw-alias-label-secondary); }\n.dt-savebar .dt-error { white-space: pre-line; }\n.dt-switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 36px; font-size: 13px; }\n.dt-subhead-actions { display: inline-flex; align-items: center; gap: 4px; }\n.dt-btn-busy .dt-btn-icon svg { animation: dt-spin 1s linear infinite; }\n.dt-subhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }\n.dt-rules, .dt-changes { list-style: none; margin: 0; padding: 0; }\n.dt-field-head { display: inline-flex; align-items: center; gap: 4px; color: var(--dsw-alias-label-secondary); }\n.dt-info { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; border: 0; background: none; color: var(--dsw-alias-label-caption); cursor: help; }\n.dt-info:hover, .dt-info:focus-visible { color: var(--dsw-alias-label-secondary); }\n.dt-info:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 50%; }\n.dt-tooltip { position: fixed; z-index: 1100; width: max-content; max-width: min(320px, calc(100vw - 24px)); padding: 3px 7px; border-radius: 8px; background: var(--dsw-alias-tooltip-bg); color: var(--dsw-static-neutral-bluish-00); font-size: 13px; line-height: 20px; overflow-wrap: break-word; pointer-events: none; animation: dt-tooltip-in 150ms ease-in-out; }\n@keyframes dt-tooltip-in { from { opacity: 0; } }\n.dt-rules { border-top: 0.5px solid var(--dsw-alias-border-l2); }\n.dt-rule { display: flex; align-items: flex-start; gap: 12px; padding: 6px 0; border-bottom: 0.5px solid var(--dsw-alias-border-l2); }\n.dt-rule > :first-child { flex: 1; min-width: 0; }\n.dt-rule-preview { flex: 1; min-width: 0; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--dsw-alias-label-caption); }\n.dt-rule-switch { margin-top: 2px; flex: none; }\n.dt-rule-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--dsw-alias-label-caption); }\n.dt-rule-dot[data-enabled] { background: var(--dsw-alias-brand-primary); }\n.dt-rule-body { display: flex; flex-direction: column; gap: 12px; padding: 8px 0 8px 28px; }\n.dt-model { display: flex; flex-direction: column; gap: 6px; }\n.dt-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }\n.dt-changes { display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 20px; }\n.dt-changes li::before { content: '· '; color: var(--dsw-alias-label-caption); }\n.dt-main { display: flex; flex-direction: column; gap: 24px; min-width: 0; }\n.dt-modal.dt-glossary-modal { width: min(680px, 100%); }\n.dt-nav-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 20px; text-align: left; cursor: pointer; }\n.dt-nav-item:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-nav-item[aria-current='true'] { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); font-weight: 500; }\n.dt-nav-item:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }\n.dt-changed-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-brand-primary); flex: none; }\n.dt-add-skill { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 0.5px solid var(--dsw-alias-border-l2); }\n.dt-prompt-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }\n.dt-editor { min-height: 360px; }\n.dt-inline-select { width: auto; }\n.dt-preview-part { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 2px 12px; border-left: 2px solid var(--dsw-alias-border-l3); }\n.dt-preview-head { font-size: 13px; line-height: 20px; display: flex; align-items: baseline; gap: 8px; }\ndiv.dt-preview-head { color: var(--dsw-alias-label-secondary); }\n.dt-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 16px; min-width: 0; }\n.dt-card-head { display: flex; align-items: center; gap: 12px; min-height: 28px; }\n.dt-card-head .dt-row-main { flex: 1 1 0; min-width: 64px; }\n.dt-card-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-row-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }\n.dt-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }\n.dt-rows-item { display: grid; grid-template-columns: repeat(var(--dt-columns), minmax(0, 1fr)) auto; gap: 8px; align-items: center; }\n.dt-filter-gap { flex: 1; }\n.dt-page-head { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }\n.dt-page-head > .dt-btn { margin-left: -10px; }\n.dt-page-title { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; width: 100%; }\n.dt-page-title h2 { margin: 0; flex: 1 1 auto; min-width: 0; font-size: 20px; line-height: 28px; font-weight: 500; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }\n.dt-status-line { margin-top: -16px; }\n.dt-plain-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 20px; }\n.dt-details { display: flex; flex-direction: column; gap: 2px; border-top: 0.5px solid var(--dsw-alias-border-l2); padding-top: 8px; }\n.dt-danger-zone { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 16px; border-top: 0.5px solid var(--dsw-alias-border-l2); }\n.dt-danger-zone .dt-btn { color: var(--dsw-alias-state-error-primary); }\n.dt-md { display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }\n.dt-md p, .dt-md ul, .dt-md ol { margin: 0; }\n.dt-md ul, .dt-md ol { padding-left: 20px; display: flex; flex-direction: column; gap: 2px; }\n.dt-md-heading { font-weight: 500; }\n.dt-code { font-family: var(--ds-font-family-code, Menlo, monospace); font-size: 12px; padding: 0 4px; border-radius: 4px; background: var(--dsw-alias-bg-module-platform); }\n.dt-dot-wrap { display: inline-flex; flex: none; }\n.dt-search-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }\n.dt-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 280px; }\n.dt-legend-title { margin: 16px 0 6px; font-size: 13px; color: var(--dsw-alias-label-tertiary); }\n.dt-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; }\n.dt-legend li { display: flex; align-items: center; gap: 6px; }\n.dt-legend .dt-dot { margin-top: 0; }\n.dt-savebar { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; padding: 12px 0; background: var(--dsw-alias-bg-base, var(--dsw-alias-bg-layer-1)); border-top: 0.5px solid var(--dsw-alias-border-l2); }\n.dt-savebar .dt-hint { margin-right: auto; }\n.dt-card > .dt-savebar, .dt-block > .dt-savebar { margin: 0 -16px -16px; padding: 12px 16px; border-radius: 0 0 16px 16px; }\n.dt-glossary { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }\n.dt-glossary th, .dt-glossary td { text-align: left; padding: 6px 8px; border-bottom: 0.5px solid var(--dsw-alias-border-l2); vertical-align: top; }\n.dt-glossary th { color: var(--dsw-alias-label-tertiary); font-weight: 400; }\n.dt-glossary th.dt-glossary-group { color: var(--dsw-alias-label-secondary); font-weight: 600; padding-top: 14px; }\n.dt-glossary th:nth-child(-n+2), .dt-glossary td:nth-child(-n+2) { white-space: nowrap; }\n.dt-values { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 16px 0 0; font-size: 13px; }\n.dt-values dt { color: var(--dsw-alias-label-tertiary); }\n.dt-values dd { margin: 0; }\n.dt-pre { margin: 0; padding: 12px; border-radius: 10px; background: var(--dsw-alias-bg-module-platform); font-family: var(--ds-font-family-code, Menlo, monospace); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 480px; overflow: auto; }\n.dt-pre ins { background: color-mix(in srgb, var(--dsw-alias-state-success-primary, green) 18%, transparent); text-decoration: none; }\n.dt-pre del { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 18%, transparent); text-decoration: none; }\n.dt-prompt { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; align-items: start; }\n.dt-prompt-nav { display: flex; flex-direction: column; gap: 2px; }\n.dt-prompt-nav button { justify-content: flex-start; }\n.dt-disclosure-body { padding: 8px 0 8px 28px; display: flex; flex-direction: column; gap: 8px; }\n@container (max-width: 640px) {\n  .dt-tab { padding: 0 8px; font-size: 13px; }\n  .dt-segment { padding: 0 10px; }\n  .dt-head { align-items: center; }\n  .dt-search-results { right: auto; left: 0; width: 100%; }\n  .dt-page-title h2 { font-size: 17px; line-height: 24px; }\n  .dt-status-line { margin-top: -12px; }\n  .dt-page .dt-tabs { display: flex; flex-wrap: nowrap; scrollbar-width: thin; }\n  .dt-page .dt-tab { flex: none; }\n  .dt-page .dt-tabs[data-more='end'] { mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent); }\n  .dt-page .dt-tabs[data-more='start'] { mask-image: linear-gradient(to right, transparent, #000 40px); }\n  .dt-page .dt-tabs[data-more='both'] { mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent); }\n  .dt-kv { grid-template-columns: 1fr; gap: 2px; }\n  .dt-grid3, .dt-prompt { grid-template-columns: 1fr; }\n  .dt-search { width: 100%; }\n  .dt-filters .dt-search { margin-left: 0; }\n}\n/* Local UI primitive styles (see controls.tsx). */\n.dt-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: none; border-radius: 18px; cursor: pointer; font: inherit; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); background: transparent; padding: 0 14px; white-space: nowrap; }\n.dt-btn:disabled { cursor: not-allowed; opacity: 0.4; }\n.dt-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }\n.dt-btn-md { height: 36px; }\n.dt-btn-sm { height: 28px; font-size: 12px; line-height: 18px; padding: 0 10px; border-radius: 14px; }\n.dt-btn-primary { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); }\n.dt-btn-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); }\n.dt-btn-ghost:hover:not(:disabled), .dt-btn-outline:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-btn-ghost:active:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); }\n.dt-btn-outline { border: 0.5px solid var(--dsw-alias-border-l3); }\n.dt-btn-icon { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; }\n.dt-tag { display: inline-flex; align-items: center; border-radius: 999px; padding: 1px 8px; font-size: 11px; line-height: 17px; font-weight: 500; white-space: nowrap; }\n.dt-tag[data-tone='outline'] { border: 0.5px solid var(--dsw-alias-border-l4); color: var(--dsw-alias-label-tertiary); }\n.dt-tag[data-tone='neutral'] { background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-secondary); }\n.dt-tag[data-tone='quiet'] { color: var(--dsw-alias-label-tertiary); }\n.dt-tag[data-tone='success'] { background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 10%, transparent); color: var(--dsw-alias-state-success-primary); }\n.dt-tag[data-tone='info'] { background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent); color: var(--dsw-alias-state-business-primary); }\n.dt-tag[data-tone='warning'] { background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent); color: var(--dsw-alias-state-warn-primary); }\n.dt-tag[data-tone='danger'] { background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); color: var(--dsw-alias-state-error-primary); }\n.dt-pill { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border: none; border-radius: 12px; font: inherit; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); background: var(--dsw-alias-bg-layer-2); cursor: pointer; }\n.dt-pill:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-pill-active, .dt-pill-active:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-button-ghost-active-fill); box-shadow: inset 0 0 0 1px var(--dsw-alias-button-ghost-active-border); }\n.dt-tabs { display: grid; padding: 4px; border-radius: 12px; background: var(--dsw-alias-bg-module-platform); }\n.dt-tab { box-sizing: border-box; height: 34px; padding: 0 12px; border: 0.5px solid transparent; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 14px; line-height: 20px; white-space: nowrap; cursor: pointer; transition: color 180ms ease, background 180ms ease; }\n.dt-tab:hover { color: var(--dsw-alias-label-primary); }\n.dt-tab[aria-selected='true'] { color: var(--dsw-alias-label-primary); font-weight: 600; background: var(--dsw-alias-bg-layer-3); border-color: var(--dsw-alias-border-l3); }\n.dt-tab:focus-visible { outline: none; text-decoration: underline; text-underline-offset: 4px; }\n.dt-segment { height: 28px; padding: 0 16px; border: 0; border-radius: 7px; background: transparent; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; white-space: nowrap; cursor: pointer; transition: color 120ms ease, background 160ms ease; }\n.dt-segment:hover:not(:disabled), .dt-segment[aria-selected='true'] { color: var(--dsw-alias-label-primary); }\n.dt-segment[aria-selected='true'] { background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-soft); }\n.dt-segment:disabled { cursor: default; opacity: 0.4; }\n.dt-segment:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }\n.dt-input { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; height: 32px; min-width: 0; padding: 0 8px; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }\n.dt-input:focus-within { border-color: var(--dsw-alias-brand-primary); }\n.dt-input-icon { display: inline-flex; width: 16px; height: 16px; align-items: center; justify-content: center; color: var(--dsw-alias-label-tertiary); }\n.dt-input input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; font: inherit; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-primary); }\n.dt-input input::placeholder { color: var(--dsw-alias-label-dimmed); }\n.dt-input input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }\n.dt-field .dt-input, .dt-search .dt-input, .dt-add-skill .dt-input { display: flex; width: 100%; }\n.dt-switch { box-sizing: border-box; flex: 0 0 auto; width: 36px; height: 20px; padding: 2px; border: 0; border-radius: 10px; background: var(--dsw-alias-border-l3); cursor: pointer; }\n.dt-switch[aria-checked='true'] { background: var(--dsw-alias-brand-primary); }\n.dt-switch:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }\n.dt-switch-thumb { display: block; width: 16px; height: 16px; border-radius: 50%; background: var(--dsw-alias-label-primary-foreground); transition: transform 120ms ease; }\n.dt-switch[aria-checked='true'] .dt-switch-thumb { transform: translateX(16px); }\n.dt-state-dot { position: relative; display: inline-block; flex: none; width: 10px; height: 10px; color: var(--dsw-alias-state-idle-primary); }\n.dt-state-dot::after { content: ''; position: absolute; inset: 20%; border-radius: 50%; background: currentColor; }\n.dt-state-dot[data-state='done'] { color: var(--dsw-alias-state-success-primary); }\n.dt-state-dot[data-state='warning'] { color: var(--dsw-alias-state-warn-primary); }\n.dt-state-dot[data-state='error'] { color: var(--dsw-alias-state-error-primary); }\n.dt-spinner { flex: none; color: var(--dsw-alias-label-tertiary); }\n.dt-spinner g { transform-origin: center; animation: dt-spin 1.5s linear infinite; }\n.dt-spinner circle { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }\n.dt-spinner circle:first-child { opacity: 0.25; }\n.dt-spinner circle:last-child { stroke-dasharray: 18 150; }\n@keyframes dt-spin { to { transform: rotate(360deg); } }\n.dt-disclosure-row { display: flex; align-items: center; gap: 4px; min-height: 28px; min-width: 0; border-radius: 8px; cursor: pointer; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }\n.dt-disclosure-row:hover { color: var(--dsw-alias-label-primary); }\n.dt-disclosure-row:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }\n.dt-disclosure-lead { position: relative; display: inline-flex; flex: none; width: 24px; height: 24px; align-items: center; justify-content: center; }\n.dt-disclosure-icon { display: inline-flex; align-items: center; justify-content: center; }\n.dt-disclosure-chevron { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; }\n.dt-disclosure-row:hover .dt-disclosure-icon, .dt-disclosure[data-open] .dt-disclosure-icon { visibility: hidden; }\n.dt-disclosure-row:hover .dt-disclosure-chevron, .dt-disclosure[data-open] .dt-disclosure-chevron { display: inline-flex; }\n.dt-disclosure-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-modal-root { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: max(24px, var(--dsh-frame-top-clearance, 24px)) 24px; }\n.dt-modal-mask { position: absolute; inset: 0; background: var(--dsw-alias-bg-mask-1); backdrop-filter: var(--dsw-mask-blur); }\n.dt-modal { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 20px; width: min(380px, 100%); max-height: 100%; padding: 0 0 24px; overflow: hidden; border-radius: 24px; background: var(--dsw-alias-bg-layer-2); box-shadow: var(--dsw-elevation-prominent); color: var(--dsw-alias-label-primary); outline: none; }\n.dt-modal-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 22px 14px 0 24px; }\n.dt-modal-header h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; }\n.dt-modal-close { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: none; border-radius: 8px; background: transparent; cursor: pointer; color: var(--dsw-alias-label-secondary); }\n.dt-modal-close:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-modal-description { margin: -8px 0 0; padding: 0 24px; font-size: 14px; line-height: 22px; }\n.dt-modal-body { min-width: 0; min-height: 0; overflow: auto; padding: 0 24px; }\n.dt-modal-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 24px; }\n.dt-toast { position: fixed; top: 40px; left: 50%; z-index: 1100; pointer-events: none; width: max-content; max-width: min(640px, calc(100vw - 48px)); padding: 12px 16px; border-radius: 14px; background: var(--dsw-alias-toast-bg); color: var(--dsw-static-neutral-bluish-00); font-size: 14px; line-height: 22px; box-shadow: var(--dsw-shadow-lv3); transform: translateX(-50%); animation: dt-toast-in 160ms ease-out, dt-toast-fade 1000ms ease var(--dt-toast-hold, 3000ms) forwards; }\n@keyframes dt-toast-in { from { opacity: 0; transform: translate(-50%, -6px); } to { opacity: 1; transform: translate(-50%, 0); } }\n@keyframes dt-toast-fade { to { opacity: 0; visibility: hidden; } }\n@media (prefers-reduced-motion: reduce) {\n  .dt-tab, .dt-segment, .dt-switch-thumb, .dt-spinner g, .dt-btn-busy .dt-btn-icon svg, .dt-tooltip { transition: none; animation: none; }\n  .dt-toast { animation: dt-toast-fade 1000ms ease var(--dt-toast-hold, 3000ms) forwards; }\n}\n.dt-page .dt-tab { height: 34px; padding: 0 2px; border: 0; border-radius: 0; color: var(--dsw-alias-label-tertiary); font-size: 14px; }\n.dt-page .dt-tab[aria-selected='true'] { background: none; color: var(--dsw-alias-label-primary); font-weight: 500; box-shadow: inset 0 -1.5px 0 var(--dsw-alias-label-primary); }\n.dt-status-head { display: flex; align-items: center; gap: 8px; }\n.dt-status-title { margin: 0; flex: 1; display: flex; align-items: center; gap: 4px; font-size: 15px; line-height: 22px; font-weight: 600; }\n.dt-status-text { margin-left: auto; flex: none; font-size: 12px; font-weight: 400; color: var(--dsw-alias-label-secondary); }\n.dt-status-line .dt-status-text { margin-left: 0; }\n.dt-status-text[data-state='warning'] { color: var(--dsw-alias-state-warn-primary); }\n.dt-status-text[data-state='error'] { color: var(--dsw-alias-state-error-primary); }\n.dt-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }\n.dt-lv { white-space: nowrap; }\n.dt-lv-label { color: var(--dsw-alias-label-caption); }\n.dt-lv-value { color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }\n.dt-chip { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 6px; overflow: hidden; font-size: 11px; line-height: 18px; color: var(--dsw-alias-label-secondary); }\n.dt-chip-source { padding: 0 6px; color: var(--dsw-alias-label-tertiary); background: var(--dsw-alias-bg-module-platform); }\n.dt-chip-fact { padding: 0 6px; border-left: 0.5px solid var(--dsw-alias-border-l3); white-space: nowrap; }\n.dt-chip-label { margin-right: 4px; color: var(--dsw-alias-label-caption); }\n.dt-chip-link { position: relative; z-index: 1; text-decoration: none; cursor: pointer; transition: border-color 120ms ease; }\n.dt-chip-link:hover { border-color: var(--dsw-alias-brand-primary); }\n.dt-chip-link:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }\n.dt-chip-open { display: inline-flex; align-items: center; padding: 0 5px; border-left: 0.5px solid var(--dsw-alias-border-l3); color: var(--dsw-alias-brand-primary); }\n.dt-chip-problem, .dt-chip-problem .dt-chip-label { color: var(--dsw-alias-state-error-primary); }\n.dt-cards { gap: 8px; }\n.dt-att .dt-inline-link { font-size: 13px; font-weight: 500; }\n.dt-list > .dt-att { margin: 2px 8px; }\n.dt-att { padding: 10px 12px 10px 16px; border: 0; border-radius: 0; border-bottom: 0.5px solid var(--dsw-alias-border-l3); }\n.dt-att::before { content: ''; position: absolute; left: 6px; top: 10px; bottom: 10px; width: 2px; border-radius: 1px; background: var(--dsw-alias-state-warn-primary); opacity: 0.7; }\n.dt-att-error::before { background: var(--dsw-alias-state-error-primary); }\n.dt-att-what { font-size: 12px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-state-warn-primary); }\n.dt-att-error .dt-att-what, .dt-att-error .dt-att-what .dt-open { color: var(--dsw-alias-state-error-primary); }\n.dt-stats { display: flex; flex-wrap: wrap; gap: 6px 20px; }\n.dt-stat { display: inline-flex; align-items: baseline; gap: 6px; font-size: 12px; color: var(--dsw-alias-label-caption); }\n.dt-stat-value { font-size: 14px; font-weight: 500; color: var(--dsw-alias-label-primary); font-variant-numeric: tabular-nums; }\n.dt-more-link { font-size: 12px; font-weight: 400; }\n.dt-settings { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 24px; align-items: start; }\n.dt-settings-nav { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px; }\n.dt-settings-link { padding: 6px 10px; border: 0; border-radius: 8px; background: none; color: var(--dsw-alias-label-secondary); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }\n.dt-settings-link:hover { color: var(--dsw-alias-label-primary); }\n.dt-settings-link[aria-current='page'] { background: var(--dsw-alias-bg-module-platform); color: var(--dsw-alias-label-primary); font-weight: 500; }\n.dt-settings-link[data-stage] + .dt-settings-link:not([data-stage]) { margin-top: 10px; }\n.dt-settings-body { display: flex; flex-direction: column; gap: 16px; min-width: 0; }\n.dt-settings-title { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }\n.dt-subtabs { display: flex; gap: 16px; border-bottom: 0.5px solid var(--dsw-alias-border-l3); }\n.dt-subtab { padding: 0 0 6px; border: 0; background: none; color: var(--dsw-alias-label-tertiary); font: inherit; font-size: 13px; cursor: pointer; }\n.dt-subtab[aria-selected='true'] { color: var(--dsw-alias-label-primary); font-weight: 500; box-shadow: inset 0 -1.5px 0 var(--dsw-alias-label-primary); }\n.dt-part { display: flex; flex-direction: column; gap: 12px; }\n.dt-rows-summary { text-align: left; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }\n.dt-table { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 18px; }\n.dt-table th { text-align: left; font-weight: 400; color: var(--dsw-alias-label-caption); padding: 2px 8px 2px 0; }\n.dt-table td { padding: 4px 8px 4px 0; border-top: 0.5px solid var(--dsw-alias-border-l3); vertical-align: top; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }\n@container (max-width: 640px) {\n  .dt-settings { grid-template-columns: 1fr; gap: 12px; }\n  .dt-settings-nav { position: static; flex-direction: row; flex-wrap: wrap; }\n  .dt-settings-link[data-stage] + .dt-settings-link:not([data-stage]) { margin-top: 0; }\n  .dt-page .dt-tabs { gap: 14px; }\n}\n.dt-list > .dt-ticket { display: grid; grid-template-columns: 112px minmax(0, 1fr); column-gap: 12px; align-items: start; margin: 0; padding: 12px 8px 12px 18px; border-radius: 0; border-bottom: 0.5px solid var(--dsw-alias-border-l3); }\n.dt-list > .dt-ticket[data-state]::before { content: ''; position: absolute; left: 6px; top: 12px; bottom: 12px; width: 2px; border-radius: 1px; background: var(--dsw-alias-state-warn-primary); opacity: 0.7; }\n.dt-list > .dt-ticket[data-state='error']::before { background: var(--dsw-alias-state-error-primary); }\n.dt-ticket-stage { align-self: stretch; padding-top: 1px; border-right: 0.5px solid var(--dsw-alias-border-l3); }\n.dt-ticket-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }\n.dt-ticket-body .dt-row-title .dt-open { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-ticket-meta { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }\n.dt-ticket-meta .dt-chip { flex: none; }\n.dt-ticket-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-primary); }\n.dt-ticket-note-error { color: var(--dsw-alias-state-error-primary); }\n.dt-ticket-actions { position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 8px; min-height: 30px; margin-top: 2px; }\n/* Pass pointer events through action containers to the row link, keeping only child controls interactive. */\n.dt-ticket-actions, .dt-row-buttons, .dt-row-actions { pointer-events: none; }\n.dt-ticket-actions > *, .dt-row-buttons > *, .dt-row-actions > * { pointer-events: auto; }\n.dt-line { min-height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n.dt-row-meta.dt-line { flex-wrap: nowrap; }\n.dt-line-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-error-text { color: var(--dsw-alias-state-error-primary); }\n.dt-stage { display: inline-flex; align-items: flex-start; gap: 5px; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-label-secondary); }\n.dt-stage svg { flex: none; margin-top: 2px; }\n.dt-stage[data-state='warning'] { color: var(--dsw-alias-state-warn-primary); }\n.dt-stage[data-state='error'] { color: var(--dsw-alias-state-error-primary); }\n.dt-stage[data-state='ongoing'] { color: var(--dsw-alias-state-business-primary); }\n.dt-icon-link { display: inline-flex; align-items: center; gap: 4px; }\na.dt-btn, a.dt-btn:hover { text-decoration: none; }\n.dt-section-icon { display: inline-flex; align-self: center; color: var(--dsw-alias-label-tertiary); }\n.dt-trigger-link { display: flex; flex-direction: column; gap: 2px; width: 100%; margin: -4px 0 -4px -8px; padding: 4px 8px; border: 0; border-radius: 8px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }\n.dt-trigger-link:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-trigger-link:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }\n.dt-trigger-text { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }\n.dt-kv-stack { display: flex; flex-direction: column; gap: 2px; min-width: 0; }\n.dt-banner-actions { margin-top: 6px; }\n@container (max-width: 640px) {\n  .dt-list > .dt-ticket { grid-template-columns: 1fr; row-gap: 4px; }\n  .dt-ticket-stage { border-right: 0; }\n}\n.dt-nav-group { margin: 10px 10px 2px; font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary); }\n.dt-nav-group:first-child { margin-top: 0; }\n.dt-prompt-nav .dt-nav-item { flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }\n.dt-nav-item > span { display: inline-flex; align-items: center; gap: 6px; }\n.dt-nav-item small { font-size: 12px; line-height: 18px; font-weight: 400; color: var(--dsw-alias-label-caption); }\n.dt-preview-part[data-editable] { border-left-color: var(--dsw-alias-brand-primary); }\n.dt-preview-head b { font-weight: 500; }\n.dt-preview-head > span { font-size: 12px; color: var(--dsw-alias-label-caption); }\n.dt-changed-tag { margin-left: 6px; padding: 0 5px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 4px; font-size: 11px; line-height: 16px; font-weight: 400; color: var(--dsw-alias-label-secondary); }\n.dt-updated-tag { border-color: var(--dsw-alias-state-warn-primary); color: var(--dsw-alias-state-warn-primary); }\n.dt-default-updated { display: flex; flex-direction: column; gap: 6px; padding: 2px 0 2px 12px; border-left: 2px solid var(--dsw-alias-state-warn-primary); }\n.dt-diff-fold { color: var(--dsw-alias-label-caption); font-style: italic; }\n.dt-compare { margin-left: auto; }\n.dt-admission th { white-space: nowrap; }\n.dt-admission thead tr:first-child th:not(:first-child) { color: var(--dsw-alias-label-secondary); font-weight: 500; }\n.dt-admission td { vertical-align: middle; }\n.dt-admission-scope { color: var(--dsw-alias-label-primary); font-size: 13px; }\n.dt-admission-scope small { display: block; font-size: 11px; color: var(--dsw-alias-label-caption); }\n.dt-admission-na { color: var(--dsw-alias-label-caption); }\n.dt-admission-cell { display: flex; align-items: center; gap: 4px; }\n.dt-admission-cell .dt-select { flex: 1; min-width: 0; }\n.dt-admission-slot { display: inline-flex; flex: none; width: 16px; }\n.dt-info-warn { color: var(--dsw-alias-state-warn-primary); }\n.dt-field-segmented { max-width: 240px; }\n/* Task dock above the main Session's composer */\n.dt-dock { position: relative; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; margin: 0 0 8px; padding: 6px 8px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }\n.dt-dock-head { display: flex; align-items: center; gap: 8px; min-width: 0; }\n.dt-dock-toggle { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 4px 6px; border: 0; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; cursor: pointer; }\n.dt-dock-toggle:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-dock-toggle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }\n.dt-dock-title { font-weight: 500; white-space: nowrap; }\n.dt-dock-count { min-width: 18px; height: 18px; box-sizing: border-box; padding: 0 5px; border-radius: 9px; background: var(--dsw-alias-bg-layer-3); color: var(--dsw-alias-label-primary); font-size: 11px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }\n.dt-dock-summary { display: flex; flex-wrap: wrap; gap: 2px 10px; min-width: 0; color: var(--dsw-alias-label-caption); }\n.dt-dock-spacer { flex: 1; }\n.dt-dock-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 6px; max-height: 264px; margin: 0; padding: 1px; list-style: none; overflow: auto; scrollbar-gutter: stable; }\n.dt-dock-tool { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--dsw-alias-label-secondary); }\n.dt-canvas-running { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--dsw-alias-label-secondary); }\n.dt-dock-card { position: relative; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 10px; border-radius: 10px; background: var(--dsw-alias-bg-module-platform); }\n.dt-dock-card[data-tone='danger'] { box-shadow: inset 2px 0 0 var(--dsw-alias-state-error-primary); }\n.dt-dock-card[data-tone='warning'] { box-shadow: inset 2px 0 0 var(--dsw-alias-state-warn-primary); }\n.dt-dock-card[data-tone='info'] { box-shadow: inset 2px 0 0 var(--dsw-alias-state-business-primary); }\n.dt-dock-card[data-selected] { outline: 1.5px solid var(--dsw-alias-brand-primary); outline-offset: -1.5px; }\n.dt-dock-top { display: flex; align-items: center; gap: 8px; min-width: 0; }\n.dt-dock-check { flex: none; margin: 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }\n.dt-dock-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-primary); font-weight: 500; }\n.dt-dock-line { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 22px; }\n.dt-dock-ellipsis { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-dock-ratio { flex: none; color: var(--dsw-alias-label-primary); font-weight: 600; font-variant-numeric: tabular-nums; }\n.dt-dock-meta { display: flex; align-items: center; gap: 8px; min-width: 0; padding-left: 22px; color: var(--dsw-alias-label-caption); }\n.dt-dock-live { display: inline-flex; align-items: center; gap: 4px; }\n.dt-dock-open { padding: 0; border: 0; background: transparent; color: var(--dsw-alias-link); font: inherit; cursor: pointer; }\n.dt-dock-open:hover { text-decoration: underline; }\n.dt-dock-ask { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; min-width: 0; padding: 6px 8px; border-radius: 10px; background: var(--dsw-alias-bg-module-platform); }\n.dt-dock-target { flex: none; max-width: 34%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-primary); }\n.dt-dock-question { flex: 1; min-width: 160px; }\n.dt-dock-notice { flex-basis: 100%; color: var(--dsw-alias-state-warn-primary); }\n.dt-dock-archive { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0; color: var(--dsw-alias-label-secondary); }\n.dt-dock-archive input { margin: 0; accent-color: var(--dsw-alias-brand-primary); }\n.dt-dock-menu { position: fixed; z-index: 1100; display: flex; flex-direction: column; min-width: 220px; padding: 4px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-2); box-shadow: var(--dsw-elevation-prominent); }\n.dt-dock-menu-item { padding: 6px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; text-align: left; white-space: nowrap; cursor: pointer; }\n.dt-dock-menu-item:hover:not([aria-disabled='true']), .dt-dock-menu-item:focus-visible { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-dock-menu-item[aria-disabled='true'] { color: var(--dsw-alias-label-dimmed); cursor: not-allowed; }\n/* Task canvas: a page of its own */\n.dt-canvas { position: relative; height: 100%; box-sizing: border-box; overflow: hidden; background-color: var(--dsw-alias-bg-base); background-image: radial-gradient(circle, var(--dsw-alias-border-l3) 1px, transparent 1px); background-repeat: repeat; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; user-select: none; cursor: grab; touch-action: none; }\n.dt-canvas:active { cursor: grabbing; }\n.dt-canvas-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }\n.dt-canvas-lane { position: absolute; position: absolute; top: 0; box-sizing: border-box; min-height: 720px; padding: 16px 0 64px; border: 0.5px dashed var(--dsw-alias-border-l3); border-radius: 14px; background: var(--dsw-alias-bg-layer-1); z-index: 1; }\n.dt-canvas-kids { margin: 6px 0 0; padding: 0 0 0 10px; list-style: none; border-left: 1px dashed var(--dsw-alias-separator-secondary); }\n.dt-canvas-kid { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dsw-alias-label-secondary); }\n.dt-canvas-kid-origin { margin-left: auto; opacity: .75; }\n.dt-canvas-group { margin: 18px 0 0; font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-secondary); }\n.dt-canvas-card[data-kind=child] { border-style: dashed; }\n.dt-canvas-lane-title { margin: 0 0 8px; padding: 2px 14px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-stack { display: flex; flex-direction: column; gap: 12px; padding: 0 14px; }\n.dt-canvas-card { position: relative; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 12px; background: var(--dsw-alias-bg-layer-2); box-shadow: var(--dsw-elevation-soft); cursor: default; user-select: text; }\n.dt-canvas-card[data-picked] { border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 2px var(--dsw-alias-brand-primary); }\n.dt-canvas-card[data-tone='danger'] { border-left: 3px solid var(--dsw-alias-state-error-primary); }\n.dt-canvas-card[data-tone='warning'] { border-left: 3px solid var(--dsw-alias-state-warn-primary); }\n.dt-canvas-card[data-tone='info'] { border-left: 3px solid var(--dsw-alias-state-business-primary); }\n.dt-canvas-card-quiet { align-items: flex-start; border-style: dashed; background: transparent; box-shadow: none; }\n.dt-canvas-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }\n.dt-canvas-card-head .dt-tag { flex: none; }\n.dt-canvas-card-title { display: inline-flex; align-items: center; gap: 6px; flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); }\n.dt-canvas-handle { cursor: grab; }\n.dt-canvas-handle:active { cursor: grabbing; }\n.dt-canvas-handle:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; border-radius: 4px; }\n.dt-canvas-check { flex: none; margin: 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }\n.dt-canvas-state { flex: none; color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-subhead { margin: 4px 0 0; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 0; color: var(--dsw-alias-label-caption); }\n.dt-canvas-live { display: inline-flex; align-items: center; gap: 4px; }\n.dt-canvas-thread { display: flex; flex-direction: column; gap: 8px; max-height: 240px; margin: 0; padding: 0; list-style: none; overflow: auto; }\n.dt-canvas-thread li { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border-radius: 8px; background: var(--dsw-alias-bg-layer-3); }\n.dt-canvas-thread li[data-role='operator'] { background: var(--dsw-alias-bg-module-platform); }\n.dt-canvas-speaker { display: flex; justify-content: space-between; gap: 8px; color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; }\n.dt-canvas-quiet { margin: 0; color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-card-foot { display: flex; justify-content: flex-end; gap: 8px; }\n.dt-canvas-composer-about { margin: 0; padding: 4px 8px; border-radius: 6px; background: var(--dsw-alias-bg-module-platform); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-primary); }\n.dt-canvas-composer-about[data-none] { color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-composer-row { display: flex; align-items: center; gap: 6px; }\n.dt-canvas-picker { width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); position: absolute; }\n.dt-canvas-card[data-drop] { outline: 2px dashed var(--dsw-alias-brand-primary); outline-offset: -4px; }\n.dt-canvas-files { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }\n.dt-canvas-file { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 8px; background: var(--dsw-alias-bg-layer-2); }\n.dt-canvas-file-preview { width: 28px; height: 28px; flex: none; border-radius: 4px; object-fit: cover; }\n.dt-canvas-file-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n.dt-canvas-files-line { color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-composer-input { box-sizing: border-box; width: 100%; min-height: 84px; resize: vertical; padding: 8px 10px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); font: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary); }\n.dt-canvas-composer-input:focus { outline: none; border-color: var(--dsw-alias-brand-primary); }\n.dt-canvas-composer-input::placeholder { color: var(--dsw-alias-label-dimmed); }\n.dt-canvas-progress { display: flex; align-items: center; gap: 8px; min-width: 0; margin: 0; }\n.dt-canvas-ratio { flex: none; color: var(--dsw-alias-label-primary); font-weight: 600; font-variant-numeric: tabular-nums; }\n.dt-canvas-edges { position: absolute; inset: 0; z-index: 0; pointer-events: none; }\n\n.dt-canvas-edge { fill: none; stroke: var(--dsw-alias-label-tertiary); stroke-width: 1.5; }\n.dt-canvas-edge-ask, .dt-canvas-line[data-kind='ask'] .dt-canvas-edge { stroke: var(--dsw-alias-brand-primary); stroke-dasharray: 5 4; }\n#dt-canvas-arrow path { fill: var(--dsw-alias-label-tertiary); }\n#dt-canvas-arrow-ask path { fill: var(--dsw-alias-brand-primary); }\n.dt-canvas-edge-label { font-size: 11px; fill: var(--dsw-alias-label-tertiary); text-anchor: start; paint-order: stroke; stroke: var(--dsw-alias-bg-l1); stroke-width: 3px; }\n.dt-canvas-line[data-kind='ask'] .dt-canvas-edge-label { fill: var(--dsw-alias-brand-primary); }\n.dt-canvas-legend { position: absolute; left: 16px; top: 16px; z-index: 2; max-width: 320px; padding: 10px 12px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 12px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-soft); cursor: default; }\n.dt-canvas-legend-title { margin: 0 0 6px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--dsw-alias-label-primary); }\n.dt-canvas-legend ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }\n.dt-canvas-legend li { display: flex; align-items: center; gap: 6px; }\n.dt-canvas-tools { position: absolute; right: 16px; top: 16px; z-index: 2; display: flex; flex-direction: column; overflow: hidden; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-soft); cursor: default; }\n.dt-canvas-tool { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; background: transparent; color: var(--dsw-alias-label-primary); cursor: pointer; }\n.dt-canvas-tool:hover { background: var(--dsw-alias-interactive-bg-hover); }\n.dt-canvas-tool:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }\n.dt-canvas-load { position: absolute; right: 56px; top: 16px; z-index: 2; margin: 0; padding: 5px 10px; border-radius: 999px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-tertiary); cursor: default; }\n.dt-canvas-load:empty { display: none; }\n.dt-canvas-minimap { position: absolute; right: 16px; bottom: 64px; z-index: 2; box-sizing: border-box; width: 200px; height: 136px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); overflow: hidden; cursor: pointer; }\n.dt-canvas-mini-lane { position: absolute; box-sizing: border-box; border: 0.5px dashed var(--dsw-alias-border-l3); border-radius: 2px; background: var(--dsw-alias-bg-layer-1); }\n.dt-canvas-mini-node { position: absolute; box-sizing: border-box; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 2px; background: var(--dsw-alias-bg-layer-3); }\n.dt-canvas-mini-node[data-picked] { background: var(--dsw-alias-brand-primary); }\n.dt-canvas-mini-view { position: absolute; box-sizing: border-box; border: 1px solid var(--dsw-alias-brand-primary); border-radius: 2px; }\n.dt-canvas-bar { position: absolute; left: 50%; bottom: 16px; z-index: 2; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: calc(100% - 260px); padding: 6px 8px 6px 14px; border: 0.5px solid var(--dsw-alias-border-l3); border-radius: 22px; background: var(--dsw-alias-bg-layer-1); box-shadow: var(--dsw-elevation-prominent); white-space: nowrap; cursor: default; }\n.dt-canvas-bar-title { color: var(--dsw-alias-label-primary); font-weight: 600; }\n.dt-canvas-bar-lanes { color: var(--dsw-alias-label-tertiary); }\n.dt-canvas-bar-sum { display: inline-flex; align-items: center; gap: 6px; }\n.dt-dock-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dsw-alias-label-tertiary); }\n";
 		//#endregion
 		//#region src/core/reasons.ts
 		/**
@@ -447,10 +456,12 @@ window.__ModuleLoader__.load({
 			serverError: (status) => t("serverError", { status }),
 			requestFailed: (status) => t("requestFailed", { status }),
 			setup: (problem) => problem.values.output ? `${setupText(t, problem)}\n${problem.values.output}` : setupText(t, problem),
-			user: ({ code, values }) => t(`userError.${code}`, values.part ? {
-				...values,
-				part: valueLabel(t, "promptPart", values.part)
-			} : values)
+			user: ({ code, values }) => {
+				const named = { ...values };
+				if (values.part) named.part = valueLabel(t, "promptPart", values.part);
+				if (code === "archiveUnavailable" && values.problem) named.problem = valueLabel(t, "archiveProblem", values.problem);
+				return t(`userError.${code}`, named);
+			}
 		});
 		function Toast({ text, onDone, holdMs = 3e3 }) {
 			const done = (0, react.useRef)(onDone);
@@ -1792,7 +1803,6 @@ window.__ModuleLoader__.load({
 			"dock.asked": ["已提交给主会话，回答会出现在它的对话里。", "Submitted to the main Session; its answer appears in the conversation."],
 			"dock.closeAllReview": ["全部标记完成", "Mark all completed"],
 			"dock.closeAllOther": ["全部关闭（无需处理）", "Close all (nothing to do)"],
-			"dock.closeTicket": ["关闭「{title}」", "Close “{title}”"],
 			"dock.closeTitle": ["关闭工单", "Close ticket"],
 			"dock.closeOneLead": ["「{title}」将结束，记录保留在历史里。", "“{title}” ends and its record stays in the history."],
 			"dock.closeBatchLead": ["将关闭 {count} 张工单，记录保留在历史里。", "{count} tickets end and their records stay in the history."],
@@ -1814,6 +1824,50 @@ window.__ModuleLoader__.load({
 			"dock.closedBatch": ["已关闭 {count} 张工单", "Closed {count} tickets"],
 			"dock.closedSkipped": ["，另有 {count} 张已结束或换了分组、未动", "; {count} more left alone as ended or moved to another group"],
 			"dock.closeEmpty": ["这一组没有可关闭的工单。", "This group has no tickets to close."],
+			"dock.menu": ["「{title}」的更多操作", "More actions for “{title}”"],
+			"dock.closeMenu": ["关闭工单…", "Close ticket…"],
+			"dock.archiveMenu": ["归档执行器会话到 Notion", "Archive the executor session to Notion"],
+			"dock.unarchiveMenu": ["取消归档（恢复会话显示）", "Unarchive (show the session again)"],
+			"dock.archiveBlocked.live": ["执行器还在运行；等它停下再归档。", "The executor still runs; archive its Session once it stops."],
+			"dock.archiveBlocked.report": ["执行器这一轮还没结束；等它汇报 ready / dropped / blocked / failed 之后再归档。", "The worker has not finished its turn; archive after it reports ready, dropped, blocked or failed."],
+			"dock.archiveBlocked.none": ["这张工单还没有执行器会话。", "This ticket has no executor Session yet."],
+			"dock.archiveBlocked.unavailable": ["现在无法归档到 Notion：{problem}", "Cannot archive to Notion now: {problem}"],
+			"dock.archiveBlocked.checking": ["正在检查 Notion 是否可用…", "Checking whether Notion is reachable…"],
+			"archiveProblem.skill-missing": ["找不到 notion-current-session 技能", "the notion-current-session skill is not where the configuration or ~/.agents/skills says"],
+			"archiveProblem.ntn-missing": ["本机没有 ~/.local/bin/ntn", "~/.local/bin/ntn is not installed"],
+			"archiveProblem.ntn-logged-out": ["ntn 未登录，在终端运行 ntn login 后再试", "ntn is not logged in — run ntn login in a terminal, then try again"],
+			"dock.archivedBadge": ["已归档到 Notion", "Archived to Notion"],
+			"dock.hiddenBadge": ["会话已隐藏", "Session hidden"],
+			"dock.notionLink": ["Notion 第 {page} 页", "Notion page {page}"],
+			"dock.archiveTitle": ["归档执行器会话到 Notion", "Archive the executor session to Notion"],
+			"dock.archiveLead": ["把 worker 会话的对话与工具调用摘要推到 Notion，然后把会话从列表里隐藏。本地 transcript 只读，不会改动；随时可以取消归档。", "Push the worker Session’s dialogue and tool summaries to Notion, then hide the Session from the lists. The local transcript is read and never changed; unarchive brings the Session back."],
+			"dock.archiveTicketLine": ["{title}：{pages} 页 · {bytes} 字节", "{title}: {pages} pages · {bytes} bytes"],
+			"dock.archiveWarning.secret": ["第 {page} 页第 {line} 行像是凭据（{name}）——命中即停，不会发送。", "Page {page}, line {line} looks like a credential ({name}): stopped here, nothing is sent."],
+			"dock.archiveWarning.intranet": ["含 {count} 个内网地址", "{count} intranet addresses"],
+			"dock.archiveWarning.path": ["含 {count} 个绝对路径", "{count} absolute paths"],
+			"dock.archiveWarning.clipped": ["{count} 条记录按规范截断", "{count} entries cut to the size limit"],
+			"dock.archiveWarning.split": ["按轮次拆成 {count} 页", "split into {count} pages by turn"],
+			"dock.archiveWarning.log": ["{count} 行日志无法解析，已跳过", "{count} log lines did not parse and were skipped"],
+			"dock.archiveWarning.copies": ["找到 {count} 份会话记录，取最新的一份", "{count} stored logs were found; the newest is used"],
+			"dock.archiveBlockedLead": ["这些页面里有像是凭据的行，已停在预览；什么都没有发送，也没有「仍然发送」。", "These pages hold credential-shaped lines, so the archive stopped at this preview; nothing was sent and there is no “send anyway”."],
+			"dock.archiveConfirm": ["确认归档", "Archive"],
+			"dock.archiveBusy": ["正在推送…", "Pushing…"],
+			"dock.archivePreviewing": ["正在渲染…", "Rendering…"],
+			"dock.archiveResult.archived": ["已归档并隐藏「{title}」的执行器会话：{pages} 页已推到 Notion。", "Archived and hid the executor Session of “{title}”: {pages} pages are in Notion."],
+			"dock.archiveResult.failed": ["「{title}」归档失败：{reason}", "Archiving “{title}” failed: {reason}"],
+			"dock.archiveResult.failed-gated": ["「{title}」被凭据门控拦下（{where}），整批中止，会话未隐藏。", "“{title}” was stopped by the credential gate ({where}); the batch ended and nothing was hidden."],
+			"dock.archiveResult.skipped.running": ["「{title}」的执行器又跑起来了，这次没动。", "The executor of “{title}” runs again; it was left alone."],
+			"dock.archiveResult.skipped.unsettled": ["「{title}」的执行器状态变了，这次没动。", "The worker of “{title}” changed since the preview; it was left alone."],
+			"dock.archiveResult.skipped.gone": ["「{title}」已不存在。", "“{title}” is gone."],
+			"dock.archiveResult.skipped.batch-stopped": ["「{title}」没有尝试：前一张工单已让整批中止。", "“{title}” was not tried: an earlier ticket ended the batch."],
+			"dock.archiveGatedAt": ["第 {page} 页第 {line} 行，{name}", "page {page}, line {line}, {name}"],
+			"dock.archiveNoGateLine": ["第 {page} 页", "page {page}"],
+			"dock.unarchived": ["已恢复「{title}」的执行器会话显示。", "The executor Session of “{title}” is back in the lists."],
+			"dock.alsoArchive": ["同时归档执行器会话到 Notion", "Also archive the executor session to Notion"],
+			"dock.archiveAndClose": ["归档并关闭", "Archive and close"],
+			"dock.closeOnly": ["仅关闭工单", "Close without archiving"],
+			"dock.back": ["返回", "Back"],
+			"dock.closeArchived": ["已关闭「{title}」；执行器会话已归档到 Notion。", "Closed “{title}”; its executor Session is archived in Notion."],
 			"canvas.title": ["Superagent 画布", "Superagent canvas"],
 			"canvas.lane.master": ["主会话", "Main Session"],
 			"canvas.lane.tasks": ["任务", "Tasks"],
@@ -2193,6 +2247,15 @@ window.__ModuleLoader__.load({
 			"userError.notChildWorkspace": ["这里只能管理 dsh-superagent 为工单执行器创建的子级工作区。", USER_ERRORS.notChildWorkspace[1]],
 			"userError.workspaceBusy": ["{sessions} 里还有工作在进行；请先停掉，再归档或删除工作区。", USER_ERRORS.workspaceBusy[1]],
 			"userError.workspaceNotArchived": ["会话 {sessions} 还没归档；请先归档，跟 DSH 客户端归档会话一样。", USER_ERRORS.workspaceNotArchived[1]],
+			"userError.archiveMainSession": ["只归档工单执行器的会话到 Notion，绝不归档主会话。", USER_ERRORS.archiveMainSession[1]],
+			"userError.archiveLive": ["工单 {ticket} 的执行器还在运行；等它停下再归档它的会话。", USER_ERRORS.archiveLive[1]],
+			"userError.archiveUnsettled": ["工单 {ticket} 的执行器这一轮还没结束；等它汇报 ready / dropped / blocked / failed 之后再归档。", USER_ERRORS.archiveUnsettled[1]],
+			"userError.archiveNoWorker": ["工单 {ticket} 还没有执行器会话。", USER_ERRORS.archiveNoWorker[1]],
+			"userError.archiveNoLog": ["找不到工单 {ticket} 执行器会话的本地记录（transcript）。", USER_ERRORS.archiveNoLog[1]],
+			"userError.archiveUnreadable": ["工单 {ticket} 执行器会话的本地记录（transcript）读不出来。", USER_ERRORS.archiveUnreadable[1]],
+			"userError.archivePreviewExpired": ["这次归档预览已过期或已确认过；请重新预览。", USER_ERRORS.archivePreviewExpired[1]],
+			"userError.archiveUnavailable": ["现在无法归档到 Notion：{problem}", USER_ERRORS.archiveUnavailable[1]],
+			"userError.archiveNotArchived": ["工单 {ticket} 的执行器会话没有归档。", USER_ERRORS.archiveNotArchived[1]],
 			"userError.unknownBlock": ["没有这个设置块：{block}", USER_ERRORS.unknownBlock[1]],
 			"userError.unknownPromptRevision": ["没有提示词版本 {revision}。", USER_ERRORS.unknownPromptRevision[1]],
 			"userError.unknownPromptPart": ["没有内置提示词段落 {part}。", USER_ERRORS.unknownPromptPart[1]],
@@ -7146,10 +7209,16 @@ window.__ModuleLoader__.load({
 		* answers it as a turn of the operator. A ticket left for review opens its worker's Session to read the report first, and that is
 		* the one action of its card beside closing it.
 		*
-		* Closing is the dock's one write. A card's `⋯` ends that ticket as the operator picks — completed, dropped, or stopped — after a
-		* dialog says what will happen. A whole group closes at once only where one outcome fits every ticket of it: the review group
-		* marks all completed, and the others close as dropped. The host previews what that would do, ticket by ticket with the unread
-		* messages each end lets go, and the operator confirms that list: a token carries it, so what closes is what was shown.
+		* Closing is the dock's one write on a ticket. A card's `⋯` opens a menu of what can be done to that ticket alone — closing it,
+		* and archiving its worker Session to Notion — and closing ends the ticket as the operator picks — completed, dropped, or
+		* stopped — after a dialog says what will happen. A whole group closes at once only where one outcome fits every ticket of it:
+		* the review group marks all completed, and the others close as dropped. The host previews what that would do, ticket by ticket
+		* with the unread messages each end lets go, and the operator confirms that list: a token carries it, so what closes is what
+		* was shown.
+		*
+		* Archiving is the other write, and it is two steps the same way. The host renders the worker Session and scans it, and shows
+		* what the pages hold — a credential-shaped line stops it there, with nothing to confirm — before the operator's confirm pushes
+		* the pages and hides the Session. The close dialog offers it beside closing, for a ticket that is done with.
 		*/
 		/** What stands in for the slot's input hook where there is none: it reads nothing, and is called as often as the real one. */
 		const NO_INPUT_HOOK = (_select) => void 0;
@@ -7303,6 +7372,166 @@ window.__ModuleLoader__.load({
 				buckets: ["queued", "idle"]
 			}
 		};
+		/** What keeps Notion away in its own words; a problem the dock has no words for reads as the Host words it. */
+		function problemText(t, problem, detail) {
+			const words = valueLabel(t, "archiveProblem", problem);
+			return words === problem ? detail ?? problem : words;
+		}
+		/**
+		* Why a card's menu does not offer to archive its worker Session now, or undefined when it does. The Host says whether the ticket
+		* may be (`canArchive`: its worker has a Session, is idle, and settled its turn), and the dock words what it knows of the rest:
+		* the worker still runs or has not finished its turn, there is no Session yet, or Notion is not reachable from this machine.
+		*/
+		function archiveBlocked(t, task, notion) {
+			if (task.canArchive) {
+				if (!notion) return t("dock.archiveBlocked.checking");
+				return notion.available ? void 0 : t("dock.archiveBlocked.unavailable", { problem: problemText(t, notion.problem, notion.detail) });
+			}
+			if (!task.sessionId) return t("dock.archiveBlocked.none");
+			return task.live ? t("dock.archiveBlocked.live") : t("dock.archiveBlocked.report");
+		}
+		/** The size of a number of bytes a person reads: bytes up to a thousand, then whole kilobytes. */
+		const sizeText = (bytes) => bytes < 1e3 ? String(bytes) : `${Math.round(bytes / 1e3)}K`;
+		/** What a page of the preview holds that a person should know before confirming; the text of the page is never among it. */
+		function warningText(t, warning) {
+			switch (warning.kind) {
+				case "secret": return t("dock.archiveWarning.secret", {
+					page: String(warning.page),
+					line: String(warning.line),
+					name: warning.name ?? ""
+				});
+				case "intranet": return t("dock.archiveWarning.intranet", { count: String(warning.count) });
+				case "path": return t("dock.archiveWarning.path", { count: String(warning.count) });
+				case "clipped": return t("dock.archiveWarning.clipped", { count: String(warning.count) });
+				case "split": return t("dock.archiveWarning.split", { count: String(warning.count) });
+				case "log": return t("dock.archiveWarning.log", { count: String(warning.count) });
+				case "copies": return t("dock.archiveWarning.copies", { count: String(warning.count) });
+			}
+		}
+		/** What became of one ticket of a confirmed archive, in a line; the pages in Notion follow as links. */
+		function outcomeText(t, outcome, title) {
+			switch (outcome.state) {
+				case "archived": return t("dock.archiveResult.archived", {
+					title,
+					pages: String(outcome.pages)
+				});
+				case "failed-gated": {
+					const page = String(outcome.pages + 1);
+					return t("dock.archiveResult.failed-gated", {
+						title,
+						where: outcome.gated?.length ? outcome.gated.map((hit) => t("dock.archiveGatedAt", {
+							page: String(hit.page),
+							line: String(hit.line),
+							name: hit.name
+						})).join("；") : t("dock.archiveNoGateLine", { page })
+					});
+				}
+				case "failed": return t("dock.archiveResult.failed", {
+					title,
+					reason: outcome.reason ?? ""
+				});
+				case "skipped": return t(`dock.archiveResult.skipped.${outcome.skipped ?? "batch-stopped"}`, { title });
+			}
+		}
+		/**
+		* A card's `⋯` menu: what can be done to that ticket alone, drawn where the button is and closed by a choice, Escape, a click
+		* elsewhere, or focus leaving it. Arrow keys move between the items and Enter chooses; focus comes to the first item as it
+		* opens, and goes back to the button when the menu closes without a choice.
+		*/
+		function CardMenu({ anchor, label, items, onClose }) {
+			const menu = (0, react.useRef)(null);
+			(0, react.useEffect)(() => {
+				menu.current?.querySelector("[role=\"menuitem\"]")?.focus();
+				const onKeyDown = (event) => {
+					if (event.key === "Escape") {
+						event.preventDefault();
+						event.stopPropagation();
+						onClose();
+						anchor.focus();
+						return;
+					}
+					if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+					const entries = [...menu.current?.querySelectorAll("[role=\"menuitem\"]") ?? []];
+					if (!entries.length) return;
+					event.preventDefault();
+					entries[(entries.indexOf(document.activeElement) + (event.key === "ArrowDown" ? 1 : entries.length - 1)) % entries.length].focus();
+				};
+				const onPointerDown = (event) => {
+					if (event.target instanceof Node && !menu.current?.contains(event.target) && !anchor.contains(event.target)) onClose();
+				};
+				document.addEventListener("keydown", onKeyDown);
+				document.addEventListener("pointerdown", onPointerDown);
+				return () => {
+					document.removeEventListener("keydown", onKeyDown);
+					document.removeEventListener("pointerdown", onPointerDown);
+				};
+			}, []);
+			const box = anchor.getBoundingClientRect();
+			return (0, react_dom.createPortal)(/* @__PURE__ */ (0, react_jsx_runtime.jsx)("div", {
+				ref: menu,
+				role: "menu",
+				"aria-label": label,
+				className: "dt-dock-menu",
+				onBlur: (event) => {
+					if (!event.currentTarget.contains(event.relatedTarget)) onClose();
+				},
+				style: {
+					top: box.bottom + 4,
+					right: Math.max(8, window.innerWidth - box.right)
+				},
+				children: items.map((item) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+					type: "button",
+					role: "menuitem",
+					className: "dt-dock-menu-item",
+					"aria-haspopup": item.popup,
+					"aria-disabled": item.disabled ? "true" : void 0,
+					title: item.title,
+					onClick: () => {
+						if (item.disabled) return;
+						onClose();
+						anchor.focus();
+						item.choose();
+					},
+					children: item.label
+				}, item.key))
+			}), document.body);
+		}
+		/** A plain list, as the close dialog's is: the dialog is the whole confirmation, and the list scrolls inside it. */
+		const LIST = {
+			margin: 0,
+			padding: 0,
+			listStyle: "none",
+			display: "grid",
+			gap: 6
+		};
+		/** The pages a preview rendered, each with its size and what it holds: what the operator confirms before anything is sent. */
+		function ArchiveBoard({ t, tickets }) {
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+				style: LIST,
+				children: tickets.map((ticket) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("dock.archiveTicketLine", {
+					title: ticket.title,
+					pages: String(ticket.pages),
+					bytes: sizeText(ticket.bytes)
+				}) }), ticket.warnings.length > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+					style: {
+						...LIST,
+						margin: "2px 0 0 12px",
+						color: "var(--dsw-alias-label-secondary)"
+					},
+					children: ticket.warnings.map((warning, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", { children: warningText(t, warning) }, index))
+				})] }, ticket.id))
+			});
+		}
+		/** The links to a ticket's pages in Notion, one a page, in a new tab. */
+		function NotionLinks({ t, pages, notion }) {
+			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: notion.slice(0, pages).map((url, index) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("a", {
+				className: "dt-dock-open",
+				href: url,
+				target: "_blank",
+				rel: "noopener noreferrer",
+				children: t("dock.notionLink", { page: String(index + 1) })
+			}, url)) });
+		}
 		/** The dock of the main Session: nothing in any other Session, and nothing while no ticket is open. */
 		function TaskDock({ t, sessionId, input, inputActions, useInput, openSession, openPanel, intervalMs = POLL_MS$1 }) {
 			const copy = (0, react.useRef)(t);
@@ -7318,6 +7547,16 @@ window.__ModuleLoader__.load({
 			const [closing, setClosing] = (0, react.useState)();
 			const [reason, setReason] = (0, react.useState)("");
 			const [closingBusy, setClosingBusy] = (0, react.useState)(false);
+			const [menu, setMenu] = (0, react.useState)();
+			const [archiving, setArchiving] = (0, react.useState)();
+			const [closeStep, setCloseStep] = (0, react.useState)();
+			const [alsoArchive, setAlsoArchive] = (0, react.useState)(false);
+			const [archiveBusy, setArchiveBusy] = (0, react.useState)(false);
+			const [archiveAsking, setArchiveAsking] = (0, react.useState)(false);
+			/** What the host last said of Notion, for the menus; unknown until it answered once. */
+			const [notion, setNotion] = (0, react.useState)();
+			const notionAsked = (0, react.useRef)(0);
+			const call = caller(() => messages(copy.current));
 			(0, react.useEffect)(() => {
 				const timer = setInterval(() => setTick((now) => now + 1), TICK_MS);
 				return () => clearInterval(timer);
@@ -7328,6 +7567,17 @@ window.__ModuleLoader__.load({
 				return () => clearTimeout(timer);
 			}, [notice]);
 			const shown = data && data.masterId === sessionId ? data : void 0;
+			const hasTasks = !!shown && shown.total > 0;
+			const reachNotion = async () => {
+				if (Date.now() - notionAsked.current < 3e4) return;
+				notionAsked.current = Date.now();
+				try {
+					setNotion(await call("GET archive/status"));
+				} catch {}
+			};
+			(0, react.useEffect)(() => {
+				if (hasTasks) reachNotion();
+			}, [hasTasks]);
 			if (!shown || shown.total === 0) return null;
 			const toggle = () => {
 				const next = !collapsed;
@@ -7361,12 +7611,12 @@ window.__ModuleLoader__.load({
 				setSelected(void 0);
 				setNotice(void 0);
 			};
-			const call = caller(() => messages(copy.current));
 			const cancelClosing = () => {
-				if (!closingBusy) {
-					setClosing(void 0);
-					setReason("");
-				}
+				if (closingBusy || archiveBusy) return;
+				setClosing(void 0);
+				setReason("");
+				setCloseStep(void 0);
+				setAlsoArchive(false);
 			};
 			/** The first step of a batch: the host says what would end, under a token; nothing closes until the operator confirms that. */
 			const preview = async (group) => {
@@ -7389,9 +7639,96 @@ window.__ModuleLoader__.load({
 					setClosingBusy(false);
 				}
 			};
-			const closeOne = async () => {
-				if (closing?.kind !== "one") return;
-				const { task, outcome } = closing;
+			/** The first step: the Host renders and scans the pages, and says what they hold. A credential-shaped line stops it here. */
+			const previewArchive = async (task, into) => {
+				setArchiveAsking(true);
+				try {
+					const preview = await call("POST tickets/archive/preview", { body: { ticketIds: [task.id] } });
+					into(preview.state === "ready" ? {
+						kind: "ready",
+						token: preview.token,
+						tickets: preview.tickets
+					} : {
+						kind: "blocked",
+						tickets: preview.tickets
+					});
+				} catch (failure) {
+					into({
+						kind: "refused",
+						message: errorText(failure)
+					});
+				} finally {
+					setArchiveAsking(false);
+				}
+			};
+			/** The second step: the token names the pages the operator saw; each Session is hidden once all of its pages are up. */
+			const confirmArchive = async (task, token, into) => {
+				setArchiveBusy(true);
+				try {
+					const result = await call("POST tickets/archive/confirm", { body: { token } });
+					into({
+						kind: "done",
+						result
+					});
+					setNotice(result.tickets.map((outcome) => outcomeText(t, outcome, task.title)).join(" "));
+					return result;
+				} catch (failure) {
+					into({
+						kind: "refused",
+						message: errorText(failure)
+					});
+					return;
+				} finally {
+					setArchiveBusy(false);
+					reload();
+				}
+			};
+			const openMenu = (task, anchor) => {
+				reachNotion();
+				setMenu({
+					task,
+					anchor
+				});
+			};
+			const startArchive = (task) => {
+				setNotice(void 0);
+				setArchiving({
+					task,
+					step: { kind: "asking" }
+				});
+				previewArchive(task, (step) => setArchiving((current) => current && {
+					...current,
+					step
+				}));
+			};
+			const cancelArchiving = () => {
+				if (!archiveBusy) setArchiving(void 0);
+			};
+			const finishArchiving = async () => {
+				if (archiving?.step.kind === "ready") await confirmArchive(archiving.task, archiving.step.token, (step) => setArchiving((current) => current && {
+					...current,
+					step
+				}));
+			};
+			/** A person changes their mind: the worker Session is back in the lists; what was archived stays in Notion. */
+			const unarchive = async (task) => {
+				setNotice(void 0);
+				try {
+					await call("POST tickets/unarchive", { body: { ticket_id: task.id } });
+					setNotice(t("dock.unarchived", { title: task.title }));
+				} catch (failure) {
+					setNotice(errorText(failure));
+				} finally {
+					reload();
+				}
+			};
+			/** What the close dialog does once its box is ticked: the archive first — a ticket whose archive stops is not closed behind its back — then the close. */
+			const closeOneWithArchive = async (task, outcome) => {
+				if (closeStep?.kind !== "ready") return;
+				const result = await confirmArchive(task, closeStep.token, setCloseStep);
+				if (result?.tickets.every((outcome) => outcome.state === "archived")) await closeOne(task, outcome, result.tickets[0]);
+			};
+			const closeOne = async (task, outcome, archived) => {
 				const why = reason.trim();
 				setClosingBusy(true);
 				try {
@@ -7402,9 +7739,12 @@ window.__ModuleLoader__.load({
 					} });
 					setClosing(void 0);
 					setReason("");
-					setNotice(!result.closed ? t("dock.closedAlready", { title: task.title }) : t("dock.closedOne", { title: task.title }) + (result.unreadDropped ? t("dock.closedUnread", { count: String(result.unreadDropped) }) : ""));
+					setCloseStep(void 0);
+					setAlsoArchive(false);
+					setNotice(!result.closed ? t("dock.closedAlready", { title: task.title }) : t("dock.closedOne", { title: task.title }) + (result.unreadDropped ? t("dock.closedUnread", { count: String(result.unreadDropped) }) : "") + (archived ? t("dock.closeArchived", { title: task.title }) : ""));
 				} catch (failure) {
 					setClosing(void 0);
+					setCloseStep(void 0);
 					setNotice(errorText(failure));
 				} finally {
 					setClosingBusy(false);
@@ -7432,6 +7772,8 @@ window.__ModuleLoader__.load({
 				[shown.awaiting, "dock.awaiting"],
 				[shown.queued, "dock.queued"]
 			].filter(([count]) => count > 0);
+			const archiveBox = closing?.kind === "one" && closing.task.canArchive ? archiveBlocked(t, closing.task, notion) : void 0;
+			const menuBlocked = menu ? archiveBlocked(t, menu.task, notion) : void 0;
 			return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("section", {
 				className: "dt-dock",
 				"data-collapsed": collapsed ? "1" : void 0,
@@ -7489,9 +7831,9 @@ window.__ModuleLoader__.load({
 							})
 						] })]
 					}),
-					!collapsed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+					!collapsed && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("ul", {
 						className: "dt-dock-list",
-						children: groups.map((group) => {
+						children: [groups.map((group) => {
 							const name = t(groupKey(group.group)), open = !group.folded, batch = BATCH[group.group];
 							return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 								className: "dt-dock-group",
@@ -7534,7 +7876,7 @@ window.__ModuleLoader__.load({
 								const openWorker = () => {
 									openSession(task.sessionId).catch((failure) => setNotice(errorText(failure)));
 								};
-								const closeLabel = t("dock.closeTicket", { title: task.title });
+								const menuLabel = t("dock.menu", { title: task.title });
 								return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
 									className: "dt-dock-card",
 									"data-bucket": task.bucket,
@@ -7578,17 +7920,13 @@ window.__ModuleLoader__.load({
 													variant: "ghost",
 													size: "sm",
 													className: "dt-dock-more",
-													"aria-label": closeLabel,
-													"aria-haspopup": "dialog",
-													title: closeLabel,
-													onClick: () => {
-														setReason("");
+													"aria-label": menuLabel,
+													title: menuLabel,
+													"aria-haspopup": "menu",
+													"aria-expanded": menu?.task.id === task.id ? "true" : void 0,
+													onClick: (event) => {
 														setNotice(void 0);
-														setClosing({
-															kind: "one",
-															task,
-															outcome: defaultOutcome(task.bucket)
-														});
+														menu?.task.id === task.id ? setMenu(void 0) : openMenu(task, event.currentTarget);
 													},
 													children: "⋯"
 												})
@@ -7626,13 +7964,59 @@ window.__ModuleLoader__.load({
 													className: "dt-dock-open",
 													onClick: openWorker,
 													children: t("dock.openWorker")
+												}),
+												task.archived && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+													className: "dt-dock-archive",
+													"data-archived": "1",
+													children: [t("dock.archivedBadge"), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(NotionLinks, {
+														t,
+														pages: task.archived.pages,
+														notion: task.archived.notion
+													})]
+												}),
+												task.hidden && !task.archived && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+													className: "dt-dock-live",
+													"data-hidden": "1",
+													children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(StateDot, { state: "idle" }), t("dock.hiddenBadge")]
 												})
 											]
 										})
 									]
 								}, task.id);
 							})] }, group.group);
-						})
+						}), menu && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(CardMenu, {
+							anchor: menu.anchor,
+							label: t("dock.menu", { title: menu.task.title }),
+							onClose: () => setMenu(void 0),
+							items: [{
+								key: "close",
+								label: t("dock.closeMenu"),
+								popup: "dialog",
+								choose: () => {
+									setReason("");
+									setNotice(void 0);
+									setAlsoArchive(false);
+									setCloseStep(void 0);
+									setClosing({
+										kind: "one",
+										task: menu.task,
+										outcome: defaultOutcome(menu.task.bucket)
+									});
+								}
+							}, menu.task.archived || menu.task.hidden ? {
+								key: "unarchive",
+								label: t("dock.unarchiveMenu"),
+								choose: () => {
+									unarchive(menu.task);
+								}
+							} : {
+								key: "archive",
+								label: t("dock.archiveMenu"),
+								disabled: !!menuBlocked,
+								title: menuBlocked,
+								choose: () => startArchive(menu.task)
+							}]
+						})]
 					}),
 					!collapsed && picked && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {
 						className: "dt-dock-ask",
@@ -7675,25 +8059,92 @@ window.__ModuleLoader__.load({
 							})
 						]
 					}),
-					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Modal, {
+					/* @__PURE__ */ (0, react_jsx_runtime.jsxs)(Modal, {
 						open: closing?.kind === "one",
 						onClose: cancelClosing,
 						title: t("dock.closeTitle"),
 						closeLabel: t("close"),
-						description: closing?.kind === "one" ? t("dock.closeOneLead", { title: closing.task.title }) : void 0,
-						footer: closing?.kind === "one" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+						description: closing?.kind === "one" ? closeStep?.kind === "ready" || closeStep?.kind === "blocked" ? t("dock.archiveTitle") : t("dock.closeOneLead", { title: closing.task.title }) : void 0,
+						footer: closing?.kind === "one" && (closeStep?.kind === "ready" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+							variant: "ghost",
+							disabled: archiveBusy,
+							onClick: () => setCloseStep(void 0),
+							children: t("dock.back")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+							variant: "primary",
+							disabled: archiveBusy,
+							onClick: () => {
+								closeOneWithArchive(closing.task, closing.outcome);
+							},
+							children: t(archiveBusy ? "dock.archiveBusy" : "dock.archiveAndClose")
+						})] }) : closeStep?.kind === "blocked" || closeStep?.kind === "refused" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [closeStep.kind === "refused" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+							variant: "ghost",
+							disabled: archiveBusy,
+							onClick: () => {
+								closeOne(closing.task, closing.outcome);
+							},
+							children: t("dock.closeOnly")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+							variant: closeStep.kind === "blocked" ? "primary" : "ghost",
+							disabled: archiveBusy,
+							onClick: () => setCloseStep(void 0),
+							children: t("dock.back")
+						})] }) : closeStep?.kind === "done" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+							variant: "ghost",
+							disabled: archiveBusy,
+							onClick: cancelClosing,
+							children: t("cancel")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+							variant: "primary",
+							disabled: archiveBusy,
+							onClick: () => {
+								closeOne(closing.task, closing.outcome);
+							},
+							children: t("dock.closeOnly")
+						})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
 							variant: "ghost",
 							onClick: cancelClosing,
 							children: t("cancel")
 						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
 							variant: "primary",
-							disabled: closingBusy,
+							disabled: closingBusy || archiveBusy || archiveAsking,
 							onClick: () => {
-								closeOne();
+								if (alsoArchive && closing.task.canArchive) {
+									setCloseStep({ kind: "asking" });
+									previewArchive(closing.task, setCloseStep);
+								} else closeOne(closing.task, closing.outcome);
 							},
-							children: t(closingBusy ? "dock.closeBusy" : "dock.closeConfirm")
-						})] }),
-						children: closing?.kind === "one" && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+							children: t(closingBusy ? "dock.closeBusy" : archiveAsking ? "dock.archivePreviewing" : "dock.closeConfirm")
+						})] })),
+						children: [closeStep?.kind === "asking" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "dt-hint",
+							children: t("dock.archivePreviewing")
+						}), closing?.kind === "one" && (closeStep?.kind === "ready" || closeStep?.kind === "blocked" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								className: "dt-hint",
+								children: t("dock.archiveLead")
+							}),
+							closeStep.kind === "blocked" && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+								className: "dt-dock-notice",
+								role: "alert",
+								children: t("dock.archiveBlockedLead")
+							}),
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArchiveBoard, {
+								t,
+								tickets: closeStep.tickets
+							})
+						] }) : closeStep?.kind === "refused" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "dt-dock-notice",
+							role: "alert",
+							children: closeStep.message
+						}) : closeStep?.kind === "done" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+							style: LIST,
+							children: closeStep.result.tickets.map((outcome) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", { children: [outcomeText(t, outcome, closing.task.title), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(NotionLinks, {
+								t,
+								pages: outcome.pages,
+								notion: outcome.notion
+							})] }, outcome.id))
+						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)(SegmentedControl, {
 								label: t("dock.closeOutcome"),
 								value: closing.outcome,
@@ -7721,8 +8172,18 @@ window.__ModuleLoader__.load({
 							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
 								className: "dt-dock-notice",
 								children: t("dock.closeUnreadHint")
+							}),
+							closing.task.canArchive && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("label", {
+								className: "dt-dock-archive",
+								title: archiveBox,
+								children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+									type: "checkbox",
+									checked: alsoArchive,
+									disabled: !!archiveBox,
+									onChange: (event) => setAlsoArchive(event.target.checked)
+								}), t("dock.alsoArchive")]
 							})
-						] })
+						] }))]
 					}),
 					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Modal, {
 						open: closing?.kind === "batch",
@@ -7790,6 +8251,63 @@ window.__ModuleLoader__.load({
 								children: t(closing.unreadWillDrop ? "dock.closeUnreadMany" : "dock.closeUnreadNone", { count: String(closing.unreadWillDrop) })
 							})
 						] })
+					}),
+					/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Modal, {
+						open: !!archiving,
+						onClose: cancelArchiving,
+						title: t("dock.archiveTitle"),
+						closeLabel: t("close"),
+						description: archiving && (archiving.step.kind === "ready" || archiving.step.kind === "blocked") ? t("dock.archiveLead") : void 0,
+						footer: archiving && (archiving.step.kind === "ready" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+							variant: "ghost",
+							disabled: archiveBusy,
+							onClick: cancelArchiving,
+							children: t("cancel")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+							variant: "primary",
+							disabled: archiveBusy,
+							onClick: () => {
+								finishArchiving();
+							},
+							children: t(archiveBusy ? "dock.archiveBusy" : "dock.archiveConfirm")
+						})] }) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+							variant: archiving.step.kind === "blocked" ? "primary" : "ghost",
+							onClick: cancelArchiving,
+							children: t("close")
+						})),
+						children: archiving && (archiving.step.kind === "asking" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "dt-hint",
+							children: t("dock.archivePreviewing")
+						}) : archiving.step.kind === "blocked" ? /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "dt-dock-notice",
+							role: "alert",
+							children: t("dock.archiveBlockedLead")
+						}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArchiveBoard, {
+							t,
+							tickets: archiving.step.tickets
+						})] }) : archiving.step.kind === "refused" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("p", {
+							className: "dt-dock-notice",
+							role: "alert",
+							children: archiving.step.message
+						}) : archiving.step.kind === "done" ? /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
+							style: LIST,
+							children: archiving.step.result.tickets.map((outcome) => /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+								style: {
+									display: "flex",
+									flexWrap: "wrap",
+									alignItems: "center",
+									gap: 6
+								},
+								children: [outcomeText(t, outcome, archiving.task.title), /* @__PURE__ */ (0, react_jsx_runtime.jsx)(NotionLinks, {
+									t,
+									pages: outcome.pages,
+									notion: outcome.notion
+								})]
+							}, outcome.id))
+						}) : /* @__PURE__ */ (0, react_jsx_runtime.jsx)(ArchiveBoard, {
+							t,
+							tickets: archiving.step.tickets
+						}))
 					})
 				]
 			});

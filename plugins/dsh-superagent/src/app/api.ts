@@ -9,6 +9,7 @@ import type { SourceStatusView } from './views/sources.ts'
 import type { DecisionListView, SearchView, ThreadDetailView, ThreadListView } from './views/threads.ts'
 import type { TicketListView } from './views/tickets.ts'
 import type { BatchClosePreview, TasksView, TaskBucket } from './views/tasks.ts'
+import type { ArchiveBatchResult, ArchivePreview, ArchiveStatus } from './archive.ts'
 import type { TicketOutcome } from '../core/index.ts'
 import type { CloseOutcome } from '../core/tickets.ts'
 
@@ -69,6 +70,23 @@ export interface Api {
   'POST tickets/close/preview': { body: { buckets: TaskBucket[] }; response: BatchClosePreview & { token: string } }
   /** Closes each ticket its preview listed that is still open and still in its group, and says which it left alone. */
   'POST tickets/close/confirm': { body: { token: string }; response: CloseBatchResult }
+  /**
+   * Whether a worker Session can be archived to Notion from this machine now: the skill's script is where the configuration
+   * says, and `ntn` is logged in. Nothing is logged in on a person's behalf; what is missing is named.
+   */
+  'GET archive/status': { response: ArchiveStatus }
+  /**
+   * Renders the worker Sessions of the tickets and scans them, and shows what a person reads before confirming: the pages, their
+   * bytes, and what they hold. A credential-shaped line stops it here — `blocked`, with nothing to confirm and nothing sent.
+   */
+  'POST tickets/archive/preview': { body: { ticketIds: string[] }; response: ArchivePreview }
+  /**
+   * Pushes the pages its preview showed and hides each Session once all of them are up. The first page that fails ends the
+   * batch, as `failed-gated` when the skill's own gate stopped it; a Session with a page not up is never hidden.
+   */
+  'POST tickets/archive/confirm': { body: { token: string }; response: ArchiveBatchResult }
+  /** Brings the worker Session of a ticket back into the lists; its pages stay in Notion. */
+  'POST tickets/unarchive': { body: { ticket_id: string }; response: { ticket_id: string; restored: boolean } }
   'POST executor/pause': { body: { paused: boolean }; response: { paused: boolean } }
   'PUT settings/:block': { body: { value: unknown; revision: number }; response: { revision: number; restarting: boolean } }
   'GET policy/history': { response: HistoryView }

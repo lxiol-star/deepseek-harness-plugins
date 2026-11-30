@@ -15,6 +15,15 @@ export type BatchCloseTicket = ApiResponse<'POST tickets/close/preview'>['ticket
 export type ClosePreview = ApiResponse<'POST tickets/close/preview'>
 /** What a confirmed batch close did. */
 export type CloseBatchResult = ApiResponse<'POST tickets/close/confirm'>
+/** Whether a worker Session can be archived to Notion from this machine now, and what keeps it away when not. */
+export type ArchiveStatus = ApiResponse<'GET archive/status'>
+/** What an archive preview showed: the pages and what they hold, under a token — or stopped, with nothing to confirm. */
+export type ArchivePreview = ApiResponse<'POST tickets/archive/preview'>
+export type ArchivePreviewTicket = ArchivePreview['tickets'][number]
+export type ArchiveWarning = ArchivePreviewTicket['warnings'][number]
+/** What a confirmed archive did, ticket by ticket. */
+export type ArchiveBatchResult = ApiResponse<'POST tickets/archive/confirm'>
+export type ArchiveTicketOutcome = ArchiveBatchResult['tickets'][number]
 /**
  * Represents a failed management API request with a localized message and structured diagnostic details.
  * Thrown by API callers and inspected by UI views and draft state to distinguish validation issues, missing records,

@@ -48,6 +48,15 @@ export const USER_ERRORS = {
   sourceNotInstalled: ['refused', 'The {source} Source kind is not installed'],
   noLabels: ['refused', 'This Source has no names to refresh'],
   nothingToSync: ['refused', 'The {source} Source\'s part of the Policy has nothing to sync from, or the Source is off or waiting for setup'],
+  archiveMainSession: ['refused', 'Only the worker Session of a ticket is archived to Notion, never the main Session'],
+  archiveLive: ['refused', 'The worker of ticket {ticket} still runs; archive its Session once it stopped'],
+  archiveUnsettled: ['refused', 'The worker of ticket {ticket} has not finished its turn; archive its Session once it reported ready, dropped, blocked or failed'],
+  archiveNoWorker: ['refused', 'Ticket {ticket} has no worker Session yet'],
+  archiveNoLog: ['missing', 'The stored log of the worker Session of ticket {ticket} was not found'],
+  archiveUnreadable: ['refused', 'The stored log of the worker Session of ticket {ticket} could not be read'],
+  archivePreviewExpired: ['refused', 'This archive preview expired or was confirmed already; preview it again'],
+  archiveUnavailable: ['refused', 'Archiving to Notion is unavailable: {problem}'],
+  archiveNotArchived: ['refused', 'The worker Session of ticket {ticket} is not archived'],
 } as const satisfies Record<string, readonly ['missing' | 'refused', string]>
 export type UserErrorCode = keyof typeof USER_ERRORS
 
