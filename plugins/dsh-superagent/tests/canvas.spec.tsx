@@ -3,6 +3,8 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, expect, it, vi } from 'vitest'
+import type { TaskBucket } from '../src/app/views/tasks.ts'
+import { ticketBucket } from '../src/app/views/tasks.ts'
 import type { TaskView, TasksView } from '../src/client/api.ts'
 import { CanvasPage, centerOn, curveMiddle, edgePath, elbowPath, fitView, readLayout, routeEdges, union, zoomAbout } from '../src/client/canvas.tsx'
 import { zh } from '../src/client/locales.ts'
@@ -11,12 +13,19 @@ import { completionUnread, PanelProvider, sessionStatusStore, type SessionStatus
 import { all, click, settle, translator, type as typeInto } from './fixtures/panel.tsx'
 import { server, usePanelServer } from './fixtures/panel-server.ts'
 
-const task = (id: string, fields: Partial<TaskView> = {}): TaskView => ({ id, title: `任务 ${id}`, stage: 'working', summary: '正在处理',
-  sessionId: `worker-${id}`, createdAt: '2026-11-24T10:00:00.000Z', startedAt: '2026-11-24T10:05:00.000Z', updatedAt: '2026-11-24T10:06:00.000Z',
-  live: false, ...fields })
+/** An open ticket as the host lists it, in the bucket its stage puts it in unless the test says otherwise. */
+const task = (id: string, fields: Partial<TaskView> = {}): TaskView => {
+  const stage = fields.stage ?? 'working'
+  return { id, title: `任务 ${id}`, stage, bucket: ticketBucket({ stage, action: fields.action }), summary: '正在处理',
+    sessionId: `worker-${id}`, createdAt: '2026-11-24T10:00:00.000Z', startedAt: '2026-11-24T10:05:00.000Z', updatedAt: '2026-11-24T10:06:00.000Z',
+    live: false, ...fields }
+}
+/** The bucket counts the host sends with the list. */
+const buckets = (tasks: TaskView[]): Record<TaskBucket, number> =>
+  tasks.reduce((counts, task) => ({ ...counts, [task.bucket]: counts[task.bucket]! + 1 }), { failed: 0, answer: 0, review: 0, running: 0, queued: 0, idle: 0 })
 const snapshot = (tasks: TaskView[], fields: Partial<TasksView> = {}): TasksView => ({ masterId: 'master', active: true, paused: false,
   maxWorkers: 2, running: tasks.filter(item => item.live).length, awaiting: tasks.filter(item => item.stage === 'person').length,
-  queued: 0, total: tasks.length, tasks, children: [], conversation: [{ at: '2026-11-24T10:09:00.000Z', role: 'operator', text: '到哪一步了？' },
+  queued: 0, total: tasks.length, buckets: buckets(tasks), tasks, children: [], conversation: [{ at: '2026-11-24T10:09:00.000Z', role: 'operator', text: '到哪一步了？' },
     { at: '2026-11-24T10:10:00.000Z', role: 'orchestrator', text: '在补测试。' }], ...fields })
 
 // jsdom gives an opaque origin no storage: a Map stands in for it, so the dock remembers what the operator collapsed.

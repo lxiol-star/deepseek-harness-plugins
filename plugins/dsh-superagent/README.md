@@ -21,7 +21,7 @@
 DSH 插件管理器里安装指定版本（需要 DSH `^0.2.1-alpha.2`）：
 
 ```
-github:lxiol-star/deepseek-harness-plugins#dsh-superagent-v0.2.22&path:/plugins/dsh-superagent
+github:lxiol-star/deepseek-harness-plugins#dsh-superagent-v0.2.23&path:/plugins/dsh-superagent
 ```
 
 也可以从本地目录安装（`设置 → 插件 → 添加插件` 填本地路径）。
@@ -38,6 +38,7 @@ github:lxiol-star/deepseek-harness-plugins#dsh-superagent-v0.2.22&path:/plugins/
 4. 主 Session 调 `orchestrator_task` 开单，worker 在子工作树里执行，完成后把结果回报到主 Session。
 5. 看进度：主会话输入框上方的**任务条**列出每张工单的阶段和进度，可收起成一颗带计数的药丸；侧栏的 **Superagent 画布** 把主会话、任务、执行器画成三列卡片，可平移、缩放、拖动。勾选一张工单，就能就它向主会话提问，回答出现在主会话的对话里。
    - 执行器「此刻在跑哪个工具」直接显示在卡上（读文件 / 跑命令 / 看图…）。
+   - 0.2.23 起任务条按**谁在等什么**分组，依次是：需处理（失败 / 受阻 / 输入未送达）→ 等你回答（执行器在回合里问你）→ 待你审阅（执行器已报 ready、等你验收）→ 执行中 → 其他（排队中 + 等待新触发，默认折叠，可展开，折叠状态会记住）。每组标题带自己的数量，任务条不再写「还有 N 个」。「待你审阅」的卡上只有一个动作「查看报告」，打开那张工单的执行器会话先看报告再决定；任务条不提供一键接受 / 关闭。
    - **子会话**分两类且分得清：主会话自己开的（分组「其他子会话」，虚线边框、人形图标），和执行器长出来的（画在**那张执行器卡内部**，缩进列表并标出来源）。
 6. 收拾子工作区也交给主 Session：`orchestrator_workspaces` 的 `op=list` 列出来，`op=archive` 按 DSH 客户端语义归档其中的会话，`op=delete`+`confirm=true` 才删工作区注册（默认不删，目录与会话日志保留；有会话在跑或未归档一律拒绝）。不要再让它去点 DevTools。
 

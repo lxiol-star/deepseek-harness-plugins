@@ -3,23 +3,40 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, expect, it, vi } from 'vitest'
+import type { TaskBucket } from '../src/app/views/tasks.ts'
+import { ticketBucket } from '../src/app/views/tasks.ts'
 import type { TaskView, TasksView } from '../src/client/api.ts'
-import { askThroughComposer, dockDot, readCollapsed, TaskDock, taskProgress, taskQuestion, type DockInput, type DockInputActions, type UseInput } from '../src/client/dock.tsx'
+import { askThroughComposer, dockDot, dockGroups, readCollapsed, readFolded, TaskDock, taskProgress, taskQuestion, type DockInput, type DockInputActions, type UseInput } from '../src/client/dock.tsx'
 import { zh } from '../src/client/locales.ts'
 import { all, click, settle, translator, type as typeInto, composerHook } from './fixtures/panel.tsx'
 import { server, usePanelServer } from './fixtures/panel-server.ts'
 
-const task = (id: string, fields: Partial<TaskView> = {}): TaskView => ({ id, title: `任务 ${id}`, stage: 'working', summary: '',
-  sessionId: `worker-${id}`, createdAt: '2026-11-24T10:00:00.000Z', startedAt: '2026-11-24T10:05:00.000Z', updatedAt: '2026-11-24T10:06:00.000Z',
-  live: false, ...fields })
+/** An open ticket as the host lists it, in the bucket its stage puts it in unless the test says otherwise. */
+const task = (id: string, fields: Partial<TaskView> = {}): TaskView => {
+  const stage = fields.stage ?? 'working'
+  return { id, title: `任务 ${id}`, stage, bucket: ticketBucket({ stage, action: fields.action }), summary: '',
+    sessionId: `worker-${id}`, createdAt: '2026-11-24T10:00:00.000Z', startedAt: '2026-11-24T10:05:00.000Z', updatedAt: '2026-11-24T10:06:00.000Z',
+    live: false, ...fields }
+}
+/** The bucket counts the host sends with the list: every bucket, each counting the tickets of it in the list. */
+const buckets = (tasks: TaskView[]): Record<TaskBucket, number> =>
+  tasks.reduce((counts, task) => ({ ...counts, [task.bucket]: counts[task.bucket]! + 1 }), { failed: 0, answer: 0, review: 0, running: 0, queued: 0, idle: 0 })
 const snapshot = (tasks: TaskView[], fields: Partial<TasksView> = {}): TasksView => ({ masterId: 'master', active: false, paused: false,
   maxWorkers: 2, running: tasks.filter(item => item.live).length, awaiting: tasks.filter(item => item.stage === 'person').length,
-  queued: tasks.filter(item => item.action === 'queued').length, total: tasks.length, tasks, children: [], conversation: [], ...fields })
+  queued: tasks.filter(item => item.action === 'queued').length, total: tasks.length, buckets: buckets(tasks), tasks, children: [], conversation: [], ...fields })
 const running = (id: string) => task(id, { live: true, summary: '已改两个文件', todos: { done: 1, total: 3, current: '补测试' } })
 const review = (id: string) => task(id, { stage: 'person', action: 'review', note: { text: 'PR #42 待验收', error: false } })
+const answer = (id: string) => task(id, { stage: 'person', action: 'answer', note: { text: '用哪种蓝？', error: false } })
+const failed = (id: string) => task(id, { stage: 'person', action: 'failed', note: { text: 'LlmError: 429', error: true } })
 const queued = (id: string) => task(id, { action: 'queued', sessionId: '' })
+const idle = (id: string) => task(id, { stage: 'idle', summary: '等待 CI', sessionId: '' })
+/** The group headers of the list, in order. */
+const headers = () => all('.dt-dock-list .dt-dock-group .dt-dock-toggle')
+const cards = () => all('.dt-dock-list .dt-dock-card')
+/** The words of every button of a card. */
+const words = (card: Element) => [...card.querySelectorAll('button')].map(button => button.textContent)
 
-// jsdom gives an opaque origin no storage: a Map stands in for it, so the dock remembers what the operator collapsed.
+// jsdom gives an opaque origin no storage: a Map stands in for it, so the dock remembers what the operator collapsed and folded.
 const stored = new Map<string, string>()
 // The fake server unstubs every global after each test, so the storage is stubbed again before each one.
 beforeEach(() => {
@@ -52,28 +69,113 @@ it('renders nothing in another Session, and nothing while no ticket is open', as
   expect(document.querySelector('.dt-dock')).toBeNull()
 })
 
-it('lists the main Session\'s open tickets with their stage, progress and counts', async () => {
-  server.tasks = snapshot([running('a'), review('b'), queued('c')], { running: 1, awaiting: 1, queued: 1, total: 3 })
+it('lists the main Session\'s open tickets by group, each headed by its name and its number, with the stage and progress of every card', async () => {
+  // The host ranks the list, what waits for a person before what runs; the dock keeps that order.
+  server.tasks = snapshot([review('b'), running('a'), queued('c')], { running: 1, awaiting: 1, queued: 1, total: 3 })
   await mount()
-  const cards = all('.dt-dock-list .dt-dock-card')
-  expect(cards).toHaveLength(3)
+  expect(headers().map(header => header.textContent)).toEqual(['待你审阅 (1)', '执行中 (1)', '其他 (1)'])
+  // The others wait for nobody: the dock folds them until the operator opens them, and lists none of them.
+  expect(cards().map(card => card.dataset.bucket)).toEqual(['review', 'running'])
   expect(document.querySelector('.dt-dock-count')?.textContent).toBe('3')
   expect(document.querySelector('.dt-dock-summary')?.textContent).toBe('1 个执行中1 个待你处理1 个排队')
+  // Each group counts itself, so the dock counts nothing beyond what it lists.
+  expect(document.querySelector('.dt-dock')?.textContent).not.toContain('还有')
+  // What waits for the person says what for, and the cards are numbered on across the groups.
+  expect(cards()[0]!.querySelector('.dt-dock-name')?.textContent).toBe('1. 任务 b')
+  expect(cards()[0]!.querySelector('.dt-stage')?.textContent).toBe('待验收')
+  expect(cards()[0]!.querySelector('.dt-dock-ellipsis')?.textContent).toBe('PR #42 待验收')
   // A running worker: its checklist, its report and that it runs now.
-  expect(cards[0]!.querySelector('.dt-dock-name')?.textContent).toBe('1. 任务 a')
-  expect(cards[0]!.querySelector('.dt-dock-ratio')?.textContent).toBe('1/3')
-  expect(cards[0]!.querySelector('.dt-dock-ellipsis')?.textContent).toBe('补测试')
-  expect(cards[0]!.querySelector('.dt-dock-live')?.textContent).toBe('执行器运行中')
-  expect(cards[0]!.querySelector('.dt-stage')?.textContent).toBe('执行中')
-  // What waits for the person says what for.
-  expect(cards[1]!.querySelector('.dt-stage')?.textContent).toBe('待验收')
-  expect(cards[1]!.querySelector('.dt-dock-ellipsis')?.textContent).toBe('PR #42 待验收')
-  expect(cards[2]!.querySelector('.dt-stage')?.textContent).toBe('排队中')
-  expect(cards[2]!.querySelector('.dt-dock-meta')?.textContent).not.toContain('执行器')
-  // Every card offers its worker's Session and the tick that selects it.
-  expect(cards.map(card => card.querySelector('.dt-dock-open')?.textContent ?? null)).toEqual(['执行器会话', '执行器会话', null])
-  expect(all('.dt-dock-check')).toHaveLength(3)
+  expect(cards()[1]!.querySelector('.dt-dock-name')?.textContent).toBe('2. 任务 a')
+  expect(cards()[1]!.querySelector('.dt-dock-ratio')?.textContent).toBe('1/3')
+  expect(cards()[1]!.querySelector('.dt-dock-ellipsis')?.textContent).toBe('补测试')
+  expect(cards()[1]!.querySelector('.dt-dock-live')?.textContent).toBe('执行器运行中')
+  expect(cards()[1]!.querySelector('.dt-stage')?.textContent).toBe('执行中')
+  // A ticket still waiting for a worker says nothing about one.
+  expect(headers()[2]!.getAttribute('aria-expanded')).toBe('false')
+  // A ticket left for review opens its worker's Session by its own action (see the test of that), so it has no second link;
+  // every other card with a worker offers its Session, and every card the tick that selects it.
+  expect(cards().map(card => card.querySelector('.dt-dock-open')?.textContent ?? null)).toEqual([null, '执行器会话'])
+  expect(all('.dt-dock-check')).toHaveLength(2)
   expect(document.querySelector('.dt-dock-ask')).toBeNull()
+  // Opening the others lists them, under a header that still counts them.
+  await click('其他 (1)')
+  expect(headers()[2]!.textContent).toBe('其他 (1)')
+  expect(cards().map(card => card.dataset.bucket)).toEqual(['review', 'running', 'queued'])
+  expect(cards()[2]!.querySelector('.dt-dock-name')?.textContent).toBe('3. 任务 c')
+  expect(cards()[2]!.querySelector('.dt-stage')?.textContent).toBe('排队中')
+  expect(cards()[2]!.querySelector('.dt-dock-meta')?.textContent).not.toContain('执行器')
+  expect(cards()[2]!.querySelector('.dt-dock-open')).toBeNull()
+  expect(all('.dt-dock-check')).toHaveLength(3)
+})
+
+it('folds the others until the operator opens them, remembers every group they folded, and folds any group on request', async () => {
+  // Nothing stored yet: the others alone are folded.
+  expect(readFolded()).toEqual(['other'])
+  server.tasks = snapshot([failed('f'), answer('q'), review('r'), running('a'), queued('c'), idle('i')])
+  await mount()
+  expect(headers().map(header => [header.textContent, header.getAttribute('aria-expanded'), header.title]))
+    .toEqual([['需处理 (1)', 'true', '收起「需处理」'], ['等你回答 (1)', 'true', '收起「等你回答」'], ['待你审阅 (1)', 'true', '收起「待你审阅」'],
+      ['执行中 (1)', 'true', '收起「执行中」'], ['其他 (2)', 'false', '展开「其他」']])
+  // A folded group lists none of its tickets and takes nothing from the cards the others may list.
+  expect(cards().map(card => card.dataset.bucket)).toEqual(['failed', 'answer', 'review', 'running'])
+  await click('其他 (2)')
+  expect(stored.get('dsh-superagent.dock.folded')).toBe('[]')
+  // The queue comes before the idle tickets, as the host ranks them.
+  expect(cards().map(card => card.dataset.bucket)).toEqual(['failed', 'answer', 'review', 'running', 'queued', 'idle'])
+  // A group the operator chooses to fold folds too, and the choice is written down.
+  await click('待你审阅 (1)')
+  expect(stored.get('dsh-superagent.dock.folded')).toBe('["review"]')
+  expect(headers()[2]!.title).toBe('展开「待你审阅」')
+  expect(cards().map(card => card.dataset.bucket)).toEqual(['failed', 'answer', 'running', 'queued', 'idle'])
+  // A ticket ticked before its group was folded stays the one the question is about.
+  await click(all('.dt-dock-check')[0]!)
+  await click('需处理 (1)')
+  expect(document.querySelector('.dt-dock-target')?.textContent).toBe('就「任务 f」提问')
+  expect(stored.get('dsh-superagent.dock.folded')).toBe('["review","failed"]')
+  await mount()
+  // A new mount, as a reload or another opening of the Session makes, finds the groups as the operator left them.
+  expect(headers().map(header => header.getAttribute('aria-expanded'))).toEqual(['false', 'true', 'false', 'true', 'true'])
+  await click('待你审阅 (1)')
+  expect(stored.get('dsh-superagent.dock.folded')).toBe('["failed"]')
+  // A stored value that is not a list, or a list of something else, folds the others alone rather than everything or nothing.
+  stored.set('dsh-superagent.dock.folded', '{not json')
+  expect(readFolded()).toEqual(['other'])
+  stored.set('dsh-superagent.dock.folded', '"review"')
+  expect(readFolded()).toEqual(['other'])
+  stored.set('dsh-superagent.dock.folded', '["review", 7]')
+  expect(readFolded()).toEqual(['review'])
+})
+
+it('shares its cards among the open groups from the first on, and counts every group whole', () => {
+  const many = Array.from({ length: 15 }, (_, index) => running(`r${index}`))
+  const tasks = [...many, review('b'), queued('c'), idle('i')]
+  const shape = (groups: ReturnType<typeof dockGroups>) => groups.map(group => [group.group, group.total, group.folded, group.tasks.map(task => task.id)])
+  // Fifteen running tickets take the dock's cards; the review after them still shows its one, and the others are folded.
+  expect(shape(dockGroups(tasks, ['other']))).toEqual([['running', 15, false, many.slice(0, 12).map(task => task.id)], ['review', 1, false, ['b']], ['other', 2, true, []]])
+  // A smaller budget cuts the first group and nothing else it reaches.
+  expect(shape(dockGroups(tasks, ['other'], 3))).toEqual([['running', 15, false, ['r0', 'r1', 'r2']], ['review', 1, false, ['b']], ['other', 2, true, []]])
+  // A folded group takes nothing from the budget, and an open one onto an exhausted budget still shows its first ticket.
+  expect(shape(dockGroups(tasks, ['review']))).toEqual([['running', 15, false, many.slice(0, 12).map(task => task.id)], ['review', 1, true, []], ['other', 2, false, ['c']]])
+  // With nothing folded, the default of the function, every group is open.
+  expect(dockGroups(tasks).map(group => group.folded)).toEqual([false, false, false])
+  // A group with no ticket has no header.
+  expect(dockGroups([review('b')]).map(group => group.group)).toEqual(['review'])
+})
+
+it('offers a ticket left for review its report to read first, and nothing to accept or close it with', async () => {
+  server.tasks = snapshot([review('b'), running('a'), answer('q')])
+  await mount()
+  const [left] = cards()
+  expect(left!.dataset.bucket).toBe('review')
+  // The one action of the card opens the worker's Session where the report is; there is no second link to that Session, and no
+  // way to end the ticket from the dock: whether to accept it is decided after reading, not here.
+  expect(words(left!)).toEqual(['查看报告'])
+  expect(left!.querySelector('.dt-dock-open')).toBeNull()
+  await click('查看报告')
+  expect(opened).toHaveBeenCalledOnce()
+  expect(opened).toHaveBeenCalledWith('worker-b')
+  // The other groups keep the link to the worker's Session, and no other action.
+  expect(cards().slice(1).map(card => words(card))).toEqual([['执行器会话'], ['执行器会话']])
 })
 
 it('collapses to its pill, remembers that, and expands again', async () => {

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.23 — 2026-11-30
+
+任务条按**谁在等什么**分组。截图里 40 张工单混作一列：至少 7 张进度 100%（8/8、9/9、10/10、7/7）的工单和「等待新触发」排在一起，看不出哪些要人动手。原因不是没分类，而是 `ticketStage()` 只有 4 种粗粒度 stage，旧排序把所有 `person` 混成第一档——worker 报 `ready` 之后「等人审阅」和「执行器在回合里问你一个问题」挤在一处。
+
+- **分组是展示层映射，不改 `TicketStage`**（engine / executor 共用）。`src/app/views/tasks.ts` 新增纯函数 `ticketBucket(task)` 与 `TaskBucket` 类型，第一条命中者胜：`failed`（person + failed / blocked / delivery，需处理）→ `answer`（person + answer，等你回答）→ `review`（person + review，worker 已报 ready、待你审阅）→ `running`（working 且非 queued）→ `queued`（working + queued）→ `idle`。`review` 与 `answer` 必须分开：前者是 worker 收工等人验收（`src/core/stage.ts:15` 的设计，不是 bug），后者是 worker 还在回合里问人。
+- **`GET tasks`**：每张 `TaskView` 多一个 `bucket`，顶层多一个 `buckets: Record<TaskBucket, number>`（六个分组都计，空组为 0，加起来等于 `total`）。列表排序改为按分组 failed → answer → review → running → queued → idle（原 `taskRank` 把 running 排最前），同组内仍是最新在前。`running` / `awaiting` / `queued` 三个旧计数的语义不变。
+- **任务条（`src/client/dock.tsx`）**：按分组渲染，每组一行标题「<分组名> (N)」。排队中和等待新触发合成「其他」，默认折叠；任一组都可折叠，折叠状态以 `dsh-superagent.dock.folded` 记在 localStorage。折叠的组不列卡、也不占 `DOCK_TASKS=12` 的名额；展开的组按顺序共享名额，每组至少露出第一张，所以展开一组总看得到东西。每组标题计的是该组总数，「还有 N 个」这个无信息的计数随之去掉。
+- **「待你审阅」先看报告再决定**：该组每张卡唯一的动作是「查看报告」，打开那张工单的执行器会话（复用 `openSession(task.sessionId)`，与原「执行器会话」链接同一去处，所以不另画第二条）。任务条**不提供**一键接受 / 关闭——那是下一版的 `orchestrator_ticket_close`。
+- 中英文案同步：新增 `bucket.*` 六个分组名，以及 `dock.other` / `dock.fold` / `dock.unfold` / `dock.viewReport`；删掉不再使用的 `dock.omitted`。
+- 已知限制：分组标题跨列占位用的是内联样式（`client.css` 不在本版范围内），没有吸顶；工单多时在 264px 的列表里滚动，组标题会随卡片滚走。
+- 单测：`tasks.spec` +1（`ticketBucket` 六组各一条、`buckets` 与列表一致、`GET tasks` 路由返回 `buckets`、新排序）、`dock.spec` +3（分组标题与折叠记忆 / 名额分配的纯函数 / 「待你审阅」的卡只有「查看报告」且无关闭按钮）；`canvas.spec`、`client.spec` 与 `panel-server` 夹具补上 `bucket` / `buckets`。全量 1284 通过（基线 1280）。`lib/` 已重建并一并提交。
+
 ## 0.2.22 — 2026-11-30
 
 主会话开的 tower 子任务在画布上看不出来——现在能看了。
