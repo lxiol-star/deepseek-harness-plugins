@@ -40,12 +40,14 @@ beforeEach(() => stored.clear())
 let root: Root | undefined, container: HTMLElement | undefined
 const opened = vi.fn(async (_id: string) => {})
 function unmount() { act(() => { root?.unmount() }); root = undefined; container?.remove() }
-async function mount({ intervalMs = 60000, sessionStatus }: { intervalMs?: number; sessionStatus?: SessionStatusStore } = {}) {
+async function mount({ intervalMs = 60000, sessionStatus, archiveSession }: { intervalMs?: number; sessionStatus?: SessionStatusStore
+  archiveSession?: (sessionId: string) => Promise<void> } = {}) {
   unmount()
   container = document.createElement('div'); document.body.append(container)
   root = createRoot(container)
   // Without a Session status store, as the test Host has none, the canvas is what a Host without `uiSession` sees.
-  await act(async () => { root!.render(<PanelProvider t={translator(zh)} openSession={opened} sessionStatus={sessionStatus}><CanvasPage intervalMs={intervalMs} /></PanelProvider>) })
+  await act(async () => { root!.render(<PanelProvider t={translator(zh)} openSession={opened} sessionStatus={sessionStatus}
+    archiveSession={archiveSession}><CanvasPage intervalMs={intervalMs} /></PanelProvider>) })
   await settle()
 }
 usePanelServer(unmount)
@@ -518,14 +520,49 @@ it('counts the executor Sessions the sidebar hides beside what needs the operato
   } finally { boxes.mockRestore() }
 })
 
+it('classifies the child Sessions by state, picks a whole group at once, and archives what was picked', async () => {
+  const archived: string[] = []
+  const archive = vi.fn(async (id: string) => { archived.push(id) })
+  server.tasks = snapshot([task('a')], { children: [
+    { id: 'busy', parentId: 'master', title: '跑命令的', origin: 'subagent', live: true, tool: { name: 'bash', since: new Date().toISOString() } },
+    { id: 'asks', parentId: 'master', title: '等审批的', origin: 'subagent', live: true, waiting: true },
+    { id: 'rest', parentId: 'master', title: '歇着的', origin: 'subagent', live: false },
+  ] })
+  await mount({ archiveSession: archive })
+  const headings = [...document.querySelectorAll('.dt-canvas-group')].map(node => node.textContent).join('|')
+  // A Session blocked on the operator is filed under what needs them, not under what runs.
+  expect(headings).toContain(zh['canvas.childGroup.waiting'].replace('{total}', '1'))
+  expect(headings).toContain(zh['canvas.childGroup.running'].replace('{total}', '1'))
+  expect(headings).toContain(zh['canvas.childGroup.idle'].replace('{total}', '1'))
+  // A card says what it runs, which is finer than "running".
+  expect(document.querySelector('[data-node="child:busy"]')?.textContent).toContain(zh['canvas.childState.running'])
+  expect(document.querySelector('[data-node="child:asks"]')?.textContent).toContain(zh['canvas.childState.waiting'])
+  // One control picks the whole group it heads, and only that group. The groups are ordered by need: waiting first.
+  const groupBoxes = all('.dt-canvas-group-head input[type="checkbox"]')
+  expect(groupBoxes).toHaveLength(3)
+  await click(groupBoxes[0] as HTMLElement)
+  expect(document.querySelector('.dt-canvas-toolbar')?.textContent).toContain('1')
+  expect((all('[data-node="child:asks"] input[type="checkbox"]')[0] as HTMLInputElement).checked).toBe(true)
+  expect((all('[data-node="child:busy"] input[type="checkbox"]')[0] as HTMLInputElement).checked).toBe(false)
+  expect((all('[data-node="child:rest"] input[type="checkbox"]')[0] as HTMLInputElement).checked).toBe(false)
+  // The action hands every picked Session to the Host's own archive, then clears the selection.
+  await click(all('button').find(button => button.textContent?.trim() === zh['canvas.archivePicked'])!)
+  await settle()
+  expect(archive).toHaveBeenCalledTimes(1)
+  expect(archived).toEqual(['asks'])
+  expect(document.querySelector('.dt-canvas-toolbar')).toBeNull()
+})
+
 it('puts a worker\'s own helpers under that worker, not in the main Session\'s group', async () => {
   server.tasks = snapshot([task('a'), task('b')], { children: [
     { id: 'mine', parentId: 'master', title: '主会话的帮手', origin: 'subagent', live: false },
     { id: 'kid-a', parentId: 'worker-a', title: 'a 的帮手', origin: 'subagent', live: true },
   ] })
   await mount()
-  // The main Session's group counts only its own child.
-  expect(document.querySelector('.dt-canvas-group')?.textContent).toContain(zh['canvas.otherChildren'].replace('{total}', '1'))
+  // The main Session's group counts only its own child, and files it under the state it is in.
+  const heading = [...document.querySelectorAll('.dt-canvas-group')].map(node => node.textContent).join('|')
+  expect(heading).toContain(zh['canvas.childGroup.idle'].replace('{total}', '1'))
+  expect(heading).not.toContain(zh['canvas.childGroup.running'].replace('{total}', '1'))
   // The worker that grew one shows it under its card, with its origin.
   const cards = [...document.querySelectorAll('[data-kind=worker]')]
   const withKid = cards.filter(card => card.querySelector('.dt-canvas-kid'))
@@ -646,11 +683,13 @@ it('draws the child Sessions the main Session started itself, apart from the tic
   const children = [...document.querySelectorAll('[data-kind=child]')]
   expect(workers).toHaveLength(1)
   expect(children).toHaveLength(3)
-  // The group says how many, and each card names its own kind and origin, so the two are never read as each other.
-  expect(document.querySelector('.dt-canvas-group')?.textContent).toContain(zh['canvas.otherChildren'].replace('{total}', '3'))
+  // The groups say how many are in each state, and each card names its own kind, origin and state.
+  const headings = [...document.querySelectorAll('.dt-canvas-group')].map(node => node.textContent).join('|')
+  expect(headings).toContain(zh['canvas.childGroup.running'].replace('{total}', '1'))
+  expect(headings).toContain(zh['canvas.childGroup.idle'].replace('{total}', '2'))
   expect(children[0]?.textContent).toContain(zh['canvas.childOrigin.subagent'])
-  expect(children[0]?.textContent).toContain(zh['dock.live'])
-  expect(children[1]?.textContent).toContain(zh['dock.idle'])
+  expect(children[0]?.textContent).toContain(zh['canvas.childState.running'])
+  expect(children[1]?.textContent).toContain(zh['canvas.childState.idle'])
   // A child with no title still draws, named rather than blank, and an origin the copy does not know is shown as it is.
   expect(children[2]?.textContent).toContain(zh['canvas.noChildTitle'])
   expect(children.every(node => node.querySelector('.dt-canvas-card-title')?.textContent?.includes(zh['canvas.child']))).toBe(true)

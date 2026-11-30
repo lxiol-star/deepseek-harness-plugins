@@ -427,8 +427,10 @@ export class Sessions {
       .filter(agent => sessionOf(agent).header?.parentSession !== undefined)
       .map((agent): ChildSession => {
         const header = sessionOf(agent).header!
+        const tool = this.toolNow(agent.id)
         return { id: agent.id, parentId: header.parentSession!, ...header.title ? { title: header.title } : {},
-          ...header.origin ? { origin: header.origin } : {}, live: agent.status === 'running' }
+          ...header.origin ? { origin: header.origin } : {}, live: agent.status === 'running',
+          ...this.waiting(agent.id) ? { waiting: true } : {}, ...tool === undefined ? {} : { tool }}
       })
       .sort((one, other) => Number(other.live) - Number(one.live) || one.id.localeCompare(other.id))
   }

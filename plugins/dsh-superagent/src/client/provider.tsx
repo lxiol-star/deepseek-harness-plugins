@@ -105,6 +105,11 @@ export interface PanelContext {
   back: () => void
   backLabel: string
   openSession: (sessionId: string) => Promise<void>
+  /**
+   * Archive a Session in the Web UI, which is what writes the Host's `archivedSessionIds`. A Host without the service leaves it
+   * undefined and the canvas offers no archive action rather than a button that does nothing.
+   */
+  archiveSession?: (sessionId: string) => Promise<void>
   notify: (text: string) => void
   restart: () => void
   /** The Web UI's own Session status (see `sessionStatusStore`): what the canvas reads a worker's unread turn from. */
@@ -171,9 +176,11 @@ function Toast({ text, onDone, holdMs = 3000 }: { text: string; onDone: () => vo
 }
 const stay = () => {}
 const noSession = async () => {}
-export function PanelProvider({ t, interval = 5000, openSession = noSession, navigate = stay, back = stay, backLabel = '', sessionStatus,
-  children }: {
-  t: T; interval?: number; openSession?: (sessionId: string) => Promise<void>; navigate?: PanelContext['navigate']; back?: () => void
+export function PanelProvider({ t, interval = 5000, openSession = noSession, archiveSession, navigate = stay, back = stay, backLabel = '',
+  sessionStatus, children }: {
+  t: T; interval?: number; openSession?: (sessionId: string) => Promise<void>
+  archiveSession?: (sessionId: string) => Promise<void>
+  navigate?: PanelContext['navigate']; back?: () => void
   backLabel?: string
   /** The Host's Session status store (see `sessionStatusStore`); a panel without one draws no unread worker. */
   sessionStatus?: SessionStatusStore
@@ -199,8 +206,8 @@ export function PanelProvider({ t, interval = 5000, openSession = noSession, nav
     const timer = setTimeout(() => setRestarting(undefined), 30_000)
     return () => clearTimeout(timer)
   }, [restarting])
-  const context = useMemo(() => ({ t, call, navigate, back, backLabel, openSession, notify, restart, sessionStatus }), [t, call,
-    navigate, back, backLabel, openSession, notify, restart, sessionStatus])
+  const context = useMemo(() => ({ t, call, navigate, back, backLabel, openSession, archiveSession, notify, restart, sessionStatus }),
+    [t, call, navigate, back, backLabel, openSession, archiveSession, notify, restart, sessionStatus])
   const data = useMemo(() => ({ state, error, reload, setup: state?.setup, running: state?.load.running ?? 0, restarts }), [state, error,
     reload, restarts])
   return <Panel.Provider value={context}><PanelState.Provider value={data}>

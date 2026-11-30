@@ -74,7 +74,11 @@ function MountedCanvas({ ctx, t }: { ctx: ClientContext; t: T }) {
   const openSession = useOpenSession(ctx, t)
   // Looked up by service name, as `configForms` and `layout` are: a Host without the service draws no unread worker.
   const sessionStatus = useMemo(() => sessionStatusStore(ctx), [ctx])
-  return <PanelProvider t={t} openSession={openSession} sessionStatus={sessionStatus}><CanvasPage /></PanelProvider>
+  // The canvas archives Sessions through the Web UI's own action, so the Host keeps one archive list that the sidebar also reads.
+  const archiveSession = useCallback(async (sessionId: string) => { await ctx.uiWorkspace.archiveSession(sessionId as SessionId) },
+    [ctx])
+  return <PanelProvider t={t} openSession={openSession} archiveSession={archiveSession} sessionStatus={sessionStatus}>
+    <CanvasPage /></PanelProvider>
 }
 
 /** The task dock of the main Session; its button opens the task canvas. Every composer prop the slot passes is handed on. */

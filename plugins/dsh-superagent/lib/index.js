@@ -10842,12 +10842,15 @@ var Sessions = class {
 		const sessionOf = (agent) => agent.session;
 		return [...this.known].filter((agent) => sessionOf(agent).header?.parentSession !== void 0).map((agent) => {
 			const header = sessionOf(agent).header;
+			const tool = this.toolNow(agent.id);
 			return {
 				id: agent.id,
 				parentId: header.parentSession,
 				...header.title ? { title: header.title } : {},
 				...header.origin ? { origin: header.origin } : {},
-				live: agent.status === "running"
+				live: agent.status === "running",
+				...this.waiting(agent.id) ? { waiting: true } : {},
+				...tool === void 0 ? {} : { tool }
 			};
 		}).sort((one, other) => Number(other.live) - Number(one.live) || one.id.localeCompare(other.id));
 	}

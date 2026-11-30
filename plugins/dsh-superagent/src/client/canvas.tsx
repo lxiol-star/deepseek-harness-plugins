@@ -16,6 +16,16 @@ import { completionUnread, useAction, usePanel, useSessionStatus } from './provi
 import { fullTime, when, type T } from './text.ts'
 import { StageMark } from './widgets.tsx'
 
+/** The states a child Session is classified by, in the order the operator reads them. */
+export const CHILD_STATES = ['waiting', 'running', 'idle'] as const
+export type ChildState = (typeof CHILD_STATES)[number]
+/**
+ * What a child Session is doing now. A person it waits on wins over a running turn: the turn is blocked on the operator, so the
+ * group that needs them is the one that must not be buried under the ones that merely move.
+ */
+export const childState = (child: { live: boolean; waiting?: boolean }): ChildState =>
+  child.waiting === true ? 'waiting' : child.live ? 'running' : 'idle'
+
 /** A card's place on the plane, in the plane's own pixels. */
 export interface Rect { x: number; y: number; w: number; h: number }
 /** A file the operator attached, as the Host stored it; `preview` is a blob URL for an image, revoked when the file is dropped. */
@@ -160,11 +170,13 @@ const same = (one: Record<string, Rect>, other: Record<string, Rect>): boolean =
 
 /** The page: the plane with its lanes, cards and lines, the legend, the zoom controls, the minimap and the bottom bar. */
 export function CanvasPage({ intervalMs = POLL_MS }: { intervalMs?: number }) {
-  const { t, call, notify, openSession, sessionStatus } = usePanel()
+  const { t, call, notify, openSession, archiveSession, sessionStatus } = usePanel()
   // The Web UI's own Session status, which the sidebar reads too: it says of a worker's Session that its turn ended unread.
   const status = useSessionStatus(sessionStatus)
   const { data, error, reload } = usePoll<TasksView>(() => call('GET tasks'), [call], intervalMs)
   const [selected, setSelected] = useState<string>()
+  // Child Sessions the operator ticked, by id: what the archive action acts on.
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set())
   const [question, setQuestion] = useState('')
   const [sent, setSent] = useState(false)
   // The operator's files stay here until the message goes: each is already on disk, so a failed send loses no upload.
@@ -268,6 +280,35 @@ export function CanvasPage({ intervalMs = POLL_MS }: { intervalMs?: number }) {
   const firstWorker = workers[0]
   /** The Sessions started by one card, which the canvas shows on that card rather than as a lane of their own. */
   const kidsOf = (sessionId: string) => children.filter(child => child.parentId === sessionId)
+  // A child Session is classified by what stops it on its own: a running turn, a person it waits on, or nothing. The order is the
+  // operator's: what moves first, then what needs them, then what rests.
+  const masterKids = kidsOf(data?.masterId ?? '')
+  const groups = CHILD_STATES.map(state => ({ state, kids: masterKids.filter(child => childState(child) === state) }))
+    .filter(group => group.kids.length > 0)
+  const toggleKid = (sessionId: string) => setChosen(chosen => {
+    const next = new Set(chosen)
+    if (next.has(sessionId)) next.delete(sessionId)
+    else next.add(sessionId)
+    return next
+  })
+  // Select exactly the group, or clear it when every one of its Sessions is already picked: the group checkbox is one control.
+  const toggleGroup = (kids: readonly { id: string }[]) => setChosen(chosen => {
+    const next = new Set(chosen)
+    const every = kids.every(kid => next.has(kid.id))
+    for (const kid of kids) {
+      if (every) next.delete(kid.id)
+      else next.add(kid.id)
+    }
+    return next
+  })
+  const archivePicked = async (archive: (sessionId: string) => Promise<void>) => {
+    const ids = [...chosen]
+    const failures: string[] = []
+    for (const id of ids) await archive(id).catch(failure => { failures.push(failure instanceof Error ? failure.message : String(failure)) })
+    setChosen(new Set())
+    notify(failures.length === 0 ? t('canvas.archived', { total: String(ids.length) })
+      : t('canvas.archiveFailed', { total: String(ids.length - failures.length), error: failures[0]! }))
+  }
   const all = data?.conversation ?? []
   const recent = all.slice(-4).map((entry, index) => ({ entry, place: all.length - Math.min(4, all.length) + index }))
   // The newest answer is the one the operator asked for: the list follows it as it arrives, unless the operator has scrolled
@@ -555,18 +596,29 @@ export function CanvasPage({ intervalMs = POLL_MS }: { intervalMs?: number }) {
               </article>
             })}
           </>}
-          {kidsOf(data?.masterId ?? '').length > 0 && <>
-            <h3 className="dt-canvas-group">{t('canvas.otherChildren', { total: String(kidsOf(data?.masterId ?? '').length) })}</h3>
-            {kidsOf(data?.masterId ?? '').map(child => {
-              const id = `child:${child.id}`
-              return <article key={id} className="dt-canvas-card" data-node={id} data-kind="child" style={place(id)} onPointerDown={stop}>
+          {groups.map(group => <div key={group.state} className="dt-canvas-group-block">
+            <div className="dt-canvas-group-head">
+              <h3 className="dt-canvas-group">{t(`canvas.childGroup.${group.state}`, { total: String(group.kids.length) })}</h3>
+              <label className="dt-canvas-pick">
+                <input type="checkbox" checked={group.kids.every(kid => chosen.has(kid.id))}
+                  onChange={() => toggleGroup(group.kids)} aria-label={t('canvas.pickGroup', { state: t(`canvas.childGroup.${group.state}`, { total: '' }).trim() })} />
+                {t('canvas.pickGroupLabel')}
+              </label>
+            </div>
+            {group.kids.map(child => {
+              const id = `child:${child.id}`, state = childState(child)
+              return <article key={id} className="dt-canvas-card" data-node={id} data-kind="child" data-child-state={state}
+                style={place(id)} onPointerDown={stop}>
                 <header className="dt-canvas-card-head">
+                  <input type="checkbox" className="dt-canvas-pick" checked={chosen.has(child.id)}
+                    onChange={() => toggleKid(child.id)} aria-label={t('canvas.pickOne', { title: child.title ?? child.id })} />
                   <h3 className="dt-canvas-card-title dt-canvas-handle" tabIndex={0} {...handle(id)}>
                     <Icon name="user" size={14} />{t('canvas.child')}</h3>
-                  <StateDot state={child.live ? 'ongoing' : 'idle'} />
+                  <StateDot state={state === 'running' ? 'ongoing' : state === 'waiting' ? 'warning' : 'idle'} />
                 </header>
                 <p className="dt-canvas-clamp" title={child.title ?? child.id}>{child.title ?? t('canvas.noChildTitle')}</p>
-                <p className="dt-canvas-meta">{childOrigin(t, child.origin)} · {t(child.live ? 'dock.live' : 'dock.idle')}</p>
+                <p className="dt-canvas-meta">{childOrigin(t, child.origin)} · {t(`canvas.childState.${state}`)}
+                  {child.tool === undefined ? '' : ` · ${toolText(t, child.tool)}`}</p>
                 <footer className="dt-canvas-card-foot">
                   <Button variant="ghost" size="sm" icon={<Icon name="session" size={14} />}
                     onClick={() => { openSession(child.id).catch(failure => notify(failure instanceof Error ? failure.message : String(failure))) }}>
@@ -574,7 +626,13 @@ export function CanvasPage({ intervalMs = POLL_MS }: { intervalMs?: number }) {
                 </footer>
               </article>
             })}
-          </>}
+          </div>)}
+          {chosen.size > 0 && <div className="dt-canvas-toolbar">
+            <span className="dt-canvas-meta">{t('canvas.picked', { total: String(chosen.size) })}</span>
+            {archiveSession === undefined ? null : <Button variant="outline" size="sm" icon={<Icon name="inbox" size={14} />}
+              onClick={() => { void archivePicked(archiveSession) }}>{t('canvas.archivePicked')}</Button>}
+            <Button variant="ghost" size="sm" onClick={() => setChosen(new Set())}>{t('canvas.clearPicked')}</Button>
+          </div>}
         </div>
       </section>
     </div>

@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as net from "node:net";
-//#region ../../../../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/core/manifest.js
+//#region ../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/core/manifest.js
 /**
 * Manifest —— 节点能力清单，握手时交换、变更时推送。
 */
@@ -61,7 +61,7 @@ var Manifest = class {
 	}
 };
 //#endregion
-//#region ../../../../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/core/signal.js
+//#region ../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/core/signal.js
 /**
 * Signal —— 唯一的信封结构。
 *
@@ -137,7 +137,7 @@ function decodeSignal(data) {
 	};
 }
 //#endregion
-//#region ../../../../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/core/content.js
+//#region ../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/core/content.js
 /**
 * 工具结果值 —— 错误即值（对齐 msp-py 的 core/content.py）。
 */
@@ -160,7 +160,7 @@ var ToolResult = class {
 	}
 };
 //#endregion
-//#region ../../../../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/protocol/matcher.js
+//#region ../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/protocol/matcher.js
 /**
 * 通配符匹配（对齐 msp-py 的 protocol/matcher.py）：
 *   精确      `ai.state` 只匹配自己
@@ -188,7 +188,7 @@ function patternMatches(pattern, path) {
 	return false;
 }
 //#endregion
-//#region ../../../../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/protocol/protocol.js
+//#region ../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/protocol/protocol.js
 /**
 * 协议层 —— 握手、连接去重、信号分发、reqid 关联、广播扇出、探活。
 *
@@ -503,7 +503,7 @@ var Protocol = class {
 	}
 };
 //#endregion
-//#region ../../../../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/discovery/directory.js
+//#region ../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/discovery/directory.js
 /**
 * 共享目录发现/宣告 —— 与 msp-py 的 DirectoryScan / DirectoryWrite 文件契约对齐。
 *
@@ -595,7 +595,7 @@ var DirectoryDiscovery = class {
 	}
 };
 //#endregion
-//#region ../../../../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/presence/directory.js
+//#region ../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/presence/directory.js
 /**
 * 目录宣告 —— 把节点声明写进共享目录并周期续租（对齐 msp-py 的 DirectoryWrite）。
 *
@@ -655,7 +655,7 @@ var DirectoryPresence = class {
 	}
 };
 //#endregion
-//#region ../../../../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/protocol/framing.js
+//#region ../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/protocol/framing.js
 /**
 * 4 字节大端长度前缀的分帧（传输层约定，与 msp-py TCPTransport 一致）。
 */
@@ -682,7 +682,7 @@ function frameMessage(data) {
 	return Buffer.concat([head, body]);
 }
 //#endregion
-//#region ../../../../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/transport/tcp.js
+//#region ../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/transport/tcp.js
 /**
 * TCP 传输 —— 与 msp-py 的 TCPTransport 线上兼容（4 字节大端长度前缀）。
 *
@@ -804,7 +804,7 @@ var TcpTransport = class {
 	}
 };
 //#endregion
-//#region ../../../../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/node.js
+//#region ../../../../../dsh-superagent-prototype/node_modules/.pnpm/msp-ts@file+vendor+msp-ts/node_modules/msp-ts/dist/node.js
 /**
 * MSPNode —— 用户入口（对齐 msp-py 的 MSPNode 形状，按 TS 习惯收敛）。
 *

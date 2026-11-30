@@ -56,6 +56,10 @@ export interface ChildSession {
   title?: string
   origin?: string
   live: boolean
+  /** The Session waits for a person inside its turn: an approval nobody decided, or a question still open. */
+  waiting?: boolean
+  /** The tool it runs right now, which is the finer grain the canvas classifies on when several children run at once. */
+  tool?: { name: string; since: string }
 }
 export interface TaskView {
   id: string
