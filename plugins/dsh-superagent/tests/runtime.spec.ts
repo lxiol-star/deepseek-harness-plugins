@@ -1886,8 +1886,13 @@ it('reports the child Sessions the main Session started itself, and only those',
   // A helper an executor grew belongs on the canvas too, under that executor rather than under the main Session.
   await (controller.create as (options: { sessionId: string }) => Promise<void>)({ sessionId: 'kid-of-worker' })
   await stamp('kid-of-worker', { parentSession: 'child-a', title: '孙辈' })
+  // A child carries what the canvas classifies on: the tool it runs now, and whether it waits on a person.
+  const childAgent = agents.get('child-a') as { session: unknown }
+  ;(runtime as unknown as { ctx: Context }).ctx.emit('session/event', childAgent.session, { type: 'tool/call', data: { name: 'bash' },
+    time: 1_700_000_000_000 })
   expect(runtime.sessions.children()).toEqual([
-    { id: 'child-a', parentId: runtime.masterId, title: '读者', origin: 'subagent', live: true },
+    { id: 'child-a', parentId: runtime.masterId, title: '读者', origin: 'subagent', live: true,
+      tool: { name: 'bash', since: new Date(1_700_000_000_000).toISOString() } },
     { id: 'child-b', parentId: runtime.masterId, live: false },
     { id: 'child-x', parentId: 'someone-else', title: '别人家的', live: false },
     { id: 'kid-of-worker', parentId: 'child-a', title: '孙辈', live: false },
