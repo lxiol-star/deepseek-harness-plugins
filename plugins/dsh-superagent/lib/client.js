@@ -1721,6 +1721,12 @@ window.__ModuleLoader__.load({
 			"stage.queued": ["排队中", "Queued"],
 			"stage.working": ["执行中", "Working"],
 			"stage.idle": ["等待新触发", "Waiting for a Trigger"],
+			"bucket.failed": ["需处理", "Needs handling"],
+			"bucket.answer": ["等你回答", "Awaiting your answer"],
+			"bucket.review": ["待你审阅", "For your review"],
+			"bucket.running": ["执行中", "Working"],
+			"bucket.queued": ["排队中", "Queued"],
+			"bucket.idle": ["等待新触发", "Waiting for a Trigger"],
 			"dock.title": ["Superagent 任务", "Superagent tasks"],
 			"dock.running": ["{count} 个执行中", "{count} working"],
 			"canvas.otherChildren": ["其他子会话 · {total}", "Other child Sessions · {total}"],
@@ -1761,7 +1767,10 @@ window.__ModuleLoader__.load({
 			"dock.hint": ["勾选一张工单，就能就它向主会话提问。", "Tick a ticket to ask the main Session about it."],
 			"dock.awaiting": ["{count} 个待你处理", "{count} for you"],
 			"dock.queued": ["{count} 个排队", "{count} queued"],
-			"dock.omitted": ["还有 {count} 个", "{count} more"],
+			"dock.other": ["其他", "Other"],
+			"dock.fold": ["收起「{group}」", "Fold “{group}”"],
+			"dock.unfold": ["展开「{group}」", "Unfold “{group}”"],
+			"dock.viewReport": ["查看报告", "View report"],
 			"dock.openCanvas": ["打开画布", "Open canvas"],
 			"dock.collapse": ["收起任务列表", "Collapse the task list"],
 			"dock.expand": ["展开任务列表", "Expand the task list"],
@@ -7106,19 +7115,40 @@ window.__ModuleLoader__.load({
 		//#endregion
 		//#region src/client/dock.tsx
 		/**
-		* The task dock above the main Session's composer: every open ticket with its stage and progress, their number in a collapsed
-		* pill, and a question box for the one the operator ticks. It reads `GET tasks` and writes nothing of its own: a question goes
-		* into the composer and is sent the way the Send button sends it, so the main Session answers it as a turn of the operator.
+		* The task dock above the main Session's composer: every open ticket under the group its stage puts it in — what needs handling,
+		* what a worker asks, what a worker left for review, what runs, and the rest folded until opened — each group headed by its name
+		* and its number, their number in a collapsed pill, and a question box for the one the operator ticks. It reads `GET tasks` and
+		* writes nothing of its own: a question goes into the composer and is sent the way the Send button sends it, so the main Session
+		* answers it as a turn of the operator. A ticket left for review opens its worker's Session to read the report first; whether
+		* to accept or close it is decided there, not from the dock.
 		*/
 		/** What stands in for the slot's input hook where there is none: it reads nothing, and is called as often as the real one. */
 		const NO_INPUT_HOOK = (_select) => void 0;
 		/**
-		* How many cards the dock lists; the rest are counted. The canvas shows every ticket. Declared here and not imported
-		* from the host's view: that module reads the store, and none of that belongs in the browser bundle.
+		* How many cards the dock lists, the folded groups aside; each group's header says how many the group holds, so the dock counts
+		* nothing beyond what it lists. The canvas shows every ticket. Declared here and not imported from the host's view: that module
+		* reads the store, and none of that belongs in the browser bundle.
 		*/
 		const DOCK_TASKS = 12;
 		/** The storage key and value that remember a collapsed dock across Sessions and reloads. */
 		const COLLAPSED = "dsh-superagent.dock.collapsed";
+		/** The storage key and value that remember the folded `other` group across Sessions and reloads. */
+		const FOLDED = "dsh-superagent.dock.folded";
+		/**
+		* The one group of the dock's list that is not a bucket: the tickets waiting for a worker slot and those waiting for a Trigger,
+		* which need nobody now and are the many. The dock lists them together, folded until the operator opens them.
+		*/
+		const OTHER = "other";
+		/** The buckets the dock heads by their own name; every other ticket, the queue and the idle ones, is one of the others. */
+		const NAMED = [
+			"failed",
+			"answer",
+			"review",
+			"running"
+		];
+		const groupOf = (task) => NAMED.includes(task.bucket) ? task.bucket : OTHER;
+		/** The words that name a group. */
+		const groupKey = (group) => group === "other" ? "dock.other" : `bucket.${group}`;
 		/** How often the dock reads the task list; a hidden page polls six times more slowly. */
 		const POLL_MS$1 = 2e3;
 		/** How often the relative start time of a task is re-read, between two unchanged polls. */
@@ -7132,6 +7162,45 @@ window.__ModuleLoader__.load({
 			} catch {
 				return false;
 			}
+		}
+		/**
+		* Whether the `other` group is folded, as the operator last left it. Only that group is remembered: the others wait for a person
+		* or run now, and one of them that stayed folded could hide, from every later Session, a ticket that came after the fold. Nothing
+		* stored, or a storage that cannot be read, folds it: it is the group that needs nobody, and the one there are the most of.
+		*/
+		function readFolded(storage = globalThis.localStorage) {
+			try {
+				return storage?.getItem(FOLDED) !== "0";
+			} catch {
+				return true;
+			}
+		}
+		/**
+		* Splits the host's ranked list into the groups the dock draws, in that order, a group without a ticket left out. A folded group
+		* draws none of its tickets and takes nothing from the `budget` of cards; the open groups share it from the first on, and each
+		* shows at least its first card, so that opening a group always shows something. The header of a group cut by the budget still
+		* counts the whole group.
+		*/
+		function dockGroups(tasks, folded = [], budget = DOCK_TASKS) {
+			const split = /* @__PURE__ */ new Map();
+			for (const task of tasks) {
+				const group = groupOf(task);
+				const members = split.get(group);
+				if (members) members.push(task);
+				else split.set(group, [task]);
+			}
+			let left = budget;
+			return [...split].map(([group, members]) => {
+				const isFolded = folded.includes(group);
+				const shown = isFolded ? [] : members.slice(0, Math.max(left, 1));
+				left -= shown.length;
+				return {
+					group,
+					total: members.length,
+					folded: isFolded,
+					tasks: shown
+				};
+			});
 		}
 		/** The message the main Session receives for a question about one ticket: a first line naming the ticket, then the question. */
 		const taskQuestion = (ticketId, title, question) => `${ticketLine(ticketId, title)}\n${question}`;
@@ -7183,6 +7252,7 @@ window.__ModuleLoader__.load({
 			const composerNow = (useInput ?? NO_INPUT_HOOK)((state) => state) ?? input;
 			const { data, error } = usePoll(() => caller(() => messages(copy.current))("GET tasks"), [], intervalMs);
 			const [collapsed, setCollapsed] = (0, react.useState)(() => readCollapsed());
+			const [folded, setFolded] = (0, react.useState)(() => readFolded() ? [OTHER] : []);
 			const [selected, setSelected] = (0, react.useState)();
 			const [question, setQuestion] = (0, react.useState)("");
 			const [notice, setNotice] = (0, react.useState)();
@@ -7205,8 +7275,17 @@ window.__ModuleLoader__.load({
 					globalThis.localStorage?.setItem(COLLAPSED, next ? "1" : "0");
 				} catch {}
 			};
-			const listed = shown.tasks.slice(0, DOCK_TASKS), omitted = shown.tasks.length - listed.length;
-			const picked = listed.find((task) => task.id === selected);
+			const fold = (group) => {
+				const next = folded.includes(group) ? folded.filter((name) => name !== group) : [...folded, group];
+				setFolded(next);
+				if (group !== "other") return;
+				try {
+					globalThis.localStorage?.setItem(FOLDED, next.includes("other") ? "1" : "0");
+				} catch {}
+			};
+			const groups = dockGroups(shown.tasks, folded);
+			const listed = groups.flatMap((group) => group.tasks), ordinal = new Map(listed.map((task, index) => [task.id, index]));
+			const picked = shown.tasks.find((task) => task.id === selected);
 			const ask = (event) => {
 				event.preventDefault();
 				if (!picked) return;
@@ -7258,9 +7337,9 @@ window.__ModuleLoader__.load({
 								})
 							]
 						}), !collapsed && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react_jsx_runtime.Fragment, { children: [
-							/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+							/* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 								className: "dt-dock-summary",
-								children: [counts.map(([count, key]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(key, { count: String(count) }) }, key)), omitted > 0 && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t("dock.omitted", { count: String(omitted) }) })]
+								children: counts.map(([count, key]) => /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", { children: t(key, { count: String(count) }) }, key))
 							}),
 							!picked && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
 								className: "dt-dock-hint",
@@ -7284,81 +7363,113 @@ window.__ModuleLoader__.load({
 					}),
 					!collapsed && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("ul", {
 						className: "dt-dock-list",
-						children: listed.map((task, index) => {
-							const mark = ticketMark(t, task), on = task.id === selected, progress = taskProgress(t, task), start = started(task);
-							return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
-								className: "dt-dock-card",
-								"data-tone": mark.tone,
-								"data-selected": on ? "1" : void 0,
-								children: [
-									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "dt-dock-top",
-										children: [
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
-												type: "checkbox",
-												className: "dt-dock-check",
-												checked: on,
-												"aria-label": t("dock.select", { title: task.title }),
-												onChange: () => {
-													setSelected(on ? void 0 : task.id);
-													setNotice(void 0);
-												}
-											}),
-											/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-												className: "dt-dock-name",
-												title: task.title,
-												children: [
-													index + 1,
-													". ",
-													task.title
-												]
-											}),
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)(StageMark, {
-												state: task.live && mark.dot === "ongoing" ? "ongoing" : mark.dot,
-												icon: mark.icon,
-												label: mark.label
-											})
-										]
-									}),
-									(progress.text || progress.ratio) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "dt-dock-line",
-										children: [progress.ratio && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-											className: "dt-dock-ratio",
-											children: progress.ratio
-										}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
-											className: "dt-dock-ellipsis",
-											title: progress.text,
-											children: progress.text
-										})]
-									}),
-									task.tool && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "dt-dock-tool",
-										children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(StateDot, { state: "ongoing" }), toolText(t, task.tool)]
-									}),
-									/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
-										className: "dt-dock-meta",
-										children: [
-											hasWorker(task) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
-												className: "dt-dock-live",
-												children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(StateDot, { state: task.live ? "ongoing" : "idle" }), t(task.live ? "dock.live" : "dock.idle")]
-											}),
-											/* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
-												dateTime: start,
-												title: t("dock.started", { time: fullTime(start, t("lang")) }),
-												children: when(start, t("lang"))
-											}),
-											task.sessionId && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
-												type: "button",
-												className: "dt-dock-open",
-												onClick: () => {
-													openSession(task.sessionId).catch((failure) => setNotice(errorText(failure)));
-												},
-												children: t("dock.openWorker")
-											})
-										]
-									})
-								]
-							}, task.id);
+						children: groups.map((group) => {
+							const name = t(groupKey(group.group)), open = !group.folded;
+							return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)(react.Fragment, { children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)("li", {
+								className: "dt-dock-group",
+								style: { gridColumn: "1 / -1" },
+								children: /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("button", {
+									type: "button",
+									className: "dt-dock-toggle",
+									"data-group": group.group,
+									"aria-expanded": open,
+									title: t(open ? "dock.fold" : "dock.unfold", { group: name }),
+									onClick: () => fold(group.group),
+									children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(Icon, {
+										name: open ? "chevron-down" : "chevron-right",
+										size: 12
+									}), /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", { children: [
+										name,
+										" (",
+										group.total,
+										")"
+									] })]
+								})
+							}), group.tasks.map((task) => {
+								const mark = ticketMark(t, task), on = task.id === selected, progress = taskProgress(t, task), start = started(task);
+								const report = task.bucket === "review" && !!task.sessionId;
+								const openWorker = () => {
+									openSession(task.sessionId).catch((failure) => setNotice(errorText(failure)));
+								};
+								return /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("li", {
+									className: "dt-dock-card",
+									"data-bucket": task.bucket,
+									"data-tone": mark.tone,
+									"data-selected": on ? "1" : void 0,
+									children: [
+										/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+											className: "dt-dock-top",
+											children: [
+												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("input", {
+													type: "checkbox",
+													className: "dt-dock-check",
+													checked: on,
+													"aria-label": t("dock.select", { title: task.title }),
+													onChange: () => {
+														setSelected(on ? void 0 : task.id);
+														setNotice(void 0);
+													}
+												}),
+												/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+													className: "dt-dock-name",
+													title: task.title,
+													children: [
+														ordinal.get(task.id) + 1,
+														". ",
+														task.title
+													]
+												}),
+												/* @__PURE__ */ (0, react_jsx_runtime.jsx)(StageMark, {
+													state: task.live && mark.dot === "ongoing" ? "ongoing" : mark.dot,
+													icon: mark.icon,
+													label: mark.label
+												}),
+												report && /* @__PURE__ */ (0, react_jsx_runtime.jsx)(Button, {
+													variant: "primary",
+													size: "sm",
+													onClick: openWorker,
+													children: t("dock.viewReport")
+												})
+											]
+										}),
+										(progress.text || progress.ratio) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+											className: "dt-dock-line",
+											children: [progress.ratio && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												className: "dt-dock-ratio",
+												children: progress.ratio
+											}), /* @__PURE__ */ (0, react_jsx_runtime.jsx)("span", {
+												className: "dt-dock-ellipsis",
+												title: progress.text,
+												children: progress.text
+											})]
+										}),
+										task.tool && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+											className: "dt-dock-tool",
+											children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(StateDot, { state: "ongoing" }), toolText(t, task.tool)]
+										}),
+										/* @__PURE__ */ (0, react_jsx_runtime.jsxs)("div", {
+											className: "dt-dock-meta",
+											children: [
+												hasWorker(task) && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("span", {
+													className: "dt-dock-live",
+													children: [/* @__PURE__ */ (0, react_jsx_runtime.jsx)(StateDot, { state: task.live ? "ongoing" : "idle" }), t(task.live ? "dock.live" : "dock.idle")]
+												}),
+												/* @__PURE__ */ (0, react_jsx_runtime.jsx)("time", {
+													dateTime: start,
+													title: t("dock.started", { time: fullTime(start, t("lang")) }),
+													children: when(start, t("lang"))
+												}),
+												task.sessionId && !report && /* @__PURE__ */ (0, react_jsx_runtime.jsx)("button", {
+													type: "button",
+													className: "dt-dock-open",
+													onClick: openWorker,
+													children: t("dock.openWorker")
+												})
+											]
+										})
+									]
+								}, task.id);
+							})] }, group.group);
 						})
 					}),
 					!collapsed && picked && /* @__PURE__ */ (0, react_jsx_runtime.jsxs)("form", {

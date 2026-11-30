@@ -1,7 +1,8 @@
 /**
- * The tasks of the main Session as its views show them: every open ticket with its stage, its worker's latest report and todo
- * list, and whether that worker holds a slot right now, beside the main Session's own state. A read model over the store and
- * the executor's live state: it writes nothing, so the composer dock and the task canvas poll it.
+ * The tasks of the main Session as its views show them: every open ticket with its stage, the group that stage puts it in
+ * (`ticketBucket`: what waits for whom), its worker's latest report and todo list, and whether that worker holds a slot right
+ * now, beside the main Session's own state. A read model over the store and the executor's live state: it writes nothing, so
+ * the composer dock and the task canvas poll it.
  */
 import { latestAssignment, type Ticket, type TicketStage } from '../../core/index.ts'
 import { ticketLine } from '../../core/questions.ts'
@@ -13,6 +14,28 @@ import type { TowerView } from '../tower.ts'
 export const DOCK_TASKS = 12
 /** The longest question about a ticket that the task views send, in characters. */
 export const ASK_MAX = 4000
+
+/**
+ * The six groups the task views sort the open tickets into, in the order the operator reads them: what went wrong and needs
+ * handling, what a worker asks them, what a worker finished and left for their review, what runs, what waits for a worker slot,
+ * and what waits for a Trigger. A mapping for the views alone: `TicketStage` stays as the engine and the executor share it.
+ */
+export type TaskBucket = 'failed' | 'answer' | 'review' | 'running' | 'queued' | 'idle'
+/** Every bucket, first to last, which is the order the task views list them in. */
+export const TASK_BUCKETS: readonly TaskBucket[] = ['failed', 'answer', 'review', 'running', 'queued', 'idle']
+
+/**
+ * The bucket a ticket's stage puts it in, where the first rule that matches wins: a person's stage is a failed or blocked worker
+ * or an undelivered input to handle (`failed`), a question to answer (`answer`) or a report to review (`review`); a working
+ * ticket holds a worker slot (`running`) or waits for one (`queued`); anything else is `idle`. A worker that reported ready and
+ * a worker that asks a question inside its turn both wait for a person, but not for the same thing, so they are never one group.
+ * A person's stage this version has no words for is something to handle, not something to sit on.
+ */
+export function ticketBucket(task: { stage: string; action?: string }): TaskBucket {
+  if (task.stage === 'person') return task.action === 'answer' ? 'answer' : task.action === 'review' ? 'review' : 'failed'
+  if (task.stage === 'working') return task.action === 'queued' ? 'queued' : 'running'
+  return 'idle'
+}
 
 /** The action a ticket's stage names: what waits for a person, or a place in the queue. */
 export type StageAction = Extract<TicketStage, { stage: 'person' }>['action'] | 'queued'
@@ -37,6 +60,8 @@ export interface TaskView {
   title: string
   stage: TicketStage['stage']
   action?: StageAction
+  /** The group the stage puts the ticket in, as `ticketBucket` names it: what waits for whom. */
+  bucket: TaskBucket
   /** What waits for the person, while the stage is one of theirs. */
   note?: { text: string; error: boolean }
   /** The worker's latest report, empty before its first. */
@@ -78,7 +103,9 @@ export interface TasksView {
   /** Open tickets waiting for a worker slot. */
   queued: number
   total: number
-  /** Every open ticket, a running worker first, then what waits for a person, then the queue, newest first within a rank. */
+  /** How many open tickets each bucket holds, every bucket counted, an empty one as 0; the six add up to `total`. */
+  buckets: Record<TaskBucket, number>
+  /** Every open ticket, by bucket from `failed` to `idle`, newest first within a bucket. */
   tasks: TaskView[]
   /** The tool the main Session runs now, which is what it is busy with between turns of its own. */
   masterTool?: { name: string; since: string }
@@ -115,17 +142,14 @@ export interface TasksHost {
 }
 
 /**
- * Orders tasks as the operator reads them: a worker that runs now, then what waits for a person, then the queue, then a worker
- * between turns, then a ticket waiting for a Trigger.
+ * A task's place in the order the operator reads the list: its bucket's place in `TASK_BUCKETS`, from what needs handling to
+ * what waits for a Trigger.
  */
-export function taskRank(task: { stage: string; action?: string; live: boolean }): number {
-  if (task.stage === 'working' && task.action !== 'queued') return task.live ? 0 : 3
-  if (task.stage === 'person') return 1
-  if (task.stage === 'working') return 2
-  return 4
+export function taskRank(task: Pick<TaskView, 'bucket'>): number {
+  return TASK_BUCKETS.indexOf(task.bucket)
 }
 
-/** Builds the task list: the open tickets that are not dismissed, ranked, newest first within a rank. */
+/** Builds the task list: the open tickets that are not dismissed, by bucket, newest first within a bucket. */
 export function tasksView(host: TasksHost): TasksView {
   const tasks = host.openTickets().filter(ticket => ticket.dismissed !== true)
     .map((ticket): TaskView => {
@@ -135,17 +159,21 @@ export function tasksView(host: TasksHost): TasksView {
       const tool = summary.sessionId ? host.tool(summary.sessionId) : undefined
       // It says something of the worker's Session, so a ticket that has no worker yet has none of it.
       const waiting = summary.sessionId ? host.waiting(summary.sessionId) : false
-      return { id: summary.id, title: summary.title, stage: summary.stage,
+      return { id: summary.id, title: summary.title, stage: summary.stage, bucket: ticketBucket(summary),
         ...'action' in summary ? { action: summary.action } : {}, ...'note' in summary ? { note: summary.note } : {},
         summary: summary.summary, sessionId: summary.sessionId, createdAt: summary.createdAt,
         ...startedAt ? { startedAt } : {}, updatedAt: summary.updatedAt, live: host.live(ticket),
         ...todos ? { todos } : {}, ...tool ? { tool } : {}, ...waiting ? { waiting } : {} }
     })
     .sort((one, other) => taskRank(one) - taskRank(other) || other.updatedAt.localeCompare(one.updatedAt))
-  const count = (rank: number) => tasks.filter(task => taskRank(task) === rank).length
+  const buckets: Record<TaskBucket, number> = { failed: 0, answer: 0, review: 0, running: 0, queued: 0, idle: 0 }
+  for (const task of tasks) buckets[task.bucket]++
   const masterTool = host.tool(host.masterId)
   return { masterId: host.masterId, active: host.active, paused: host.paused, maxWorkers: host.maxWorkers,
-    running: count(0), awaiting: count(1), queued: count(2), total: tasks.length, tasks,
+    // A worker that runs now, every ticket of a person's stage, and the queue: what the dock's summary and the canvas count.
+    running: tasks.filter(task => task.live && task.bucket === 'running').length,
+    awaiting: buckets.failed + buckets.answer + buckets.review, queued: buckets.queued,
+    total: tasks.length, buckets, tasks,
     ...masterTool ? { masterTool } : {}, children: host.children(), conversation: host.conversation() }
 }
 

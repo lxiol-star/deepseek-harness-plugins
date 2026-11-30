@@ -1,13 +1,17 @@
 /**
- * The task dock above the main Session's composer: every open ticket with its stage and progress, their number in a collapsed
- * pill, and a question box for the one the operator ticks. It reads `GET tasks` and writes nothing of its own: a question goes
- * into the composer and is sent the way the Send button sends it, so the main Session answers it as a turn of the operator.
+ * The task dock above the main Session's composer: every open ticket under the group its stage puts it in — what needs handling,
+ * what a worker asks, what a worker left for review, what runs, and the rest folded until opened — each group headed by its name
+ * and its number, their number in a collapsed pill, and a question box for the one the operator ticks. It reads `GET tasks` and
+ * writes nothing of its own: a question goes into the composer and is sent the way the Send button sends it, so the main Session
+ * answers it as a turn of the operator. A ticket left for review opens its worker's Session to read the report first; whether
+ * to accept or close it is decided there, not from the dock.
  */
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ticketLine } from '../core/questions.ts'
 import { caller, usePoll, type TaskView, type TasksView } from './api.ts'
 import STYLES from './client.css?raw'
 import { Button, Icon, Input, StateDot, Tag, type DotState } from './controls.tsx'
+import type { DshSuperagentKey } from './locales.ts'
 import { ticketMark, toolText } from './marks.ts'
 import { messages } from './provider.tsx'
 import { errorText, fullTime, readableMarkers, when, type T } from './text.ts'
@@ -56,13 +60,28 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 const NO_INPUT_HOOK = (_select: (state: DockInput) => DockInput): DockInput | undefined => undefined
 
 /**
- * How many cards the dock lists; the rest are counted. The canvas shows every ticket. Declared here and not imported
- * from the host's view: that module reads the store, and none of that belongs in the browser bundle.
+ * How many cards the dock lists, the folded groups aside; each group's header says how many the group holds, so the dock counts
+ * nothing beyond what it lists. The canvas shows every ticket. Declared here and not imported from the host's view: that module
+ * reads the store, and none of that belongs in the browser bundle.
  */
 const DOCK_TASKS = 12
 
 /** The storage key and value that remember a collapsed dock across Sessions and reloads. */
 const COLLAPSED = 'dsh-superagent.dock.collapsed'
+/** The storage key and value that remember the folded `other` group across Sessions and reloads. */
+const FOLDED = 'dsh-superagent.dock.folded'
+/**
+ * The one group of the dock's list that is not a bucket: the tickets waiting for a worker slot and those waiting for a Trigger,
+ * which need nobody now and are the many. The dock lists them together, folded until the operator opens them.
+ */
+export const OTHER = 'other'
+/** A group of the dock's list: a bucket by its name, or `other` for the queue and the idle tickets together. */
+export type DockGroup = TaskView['bucket'] | typeof OTHER
+/** The buckets the dock heads by their own name; every other ticket, the queue and the idle ones, is one of the others. */
+const NAMED: readonly TaskView['bucket'][] = ['failed', 'answer', 'review', 'running']
+const groupOf = (task: TaskView): DockGroup => NAMED.includes(task.bucket) ? task.bucket : OTHER
+/** The words that name a group. */
+const groupKey = (group: DockGroup): DshSuperagentKey => group === OTHER ? 'dock.other' : `bucket.${group}`
 /** How often the dock reads the task list; a hidden page polls six times more slowly. */
 const POLL_MS = 2000
 /** How often the relative start time of a task is re-read, between two unchanged polls. */
@@ -73,6 +92,39 @@ const NOTICE_MS = 6000
 /** Whether the operator collapsed the dock, as they last left it; a storage that cannot be read leaves it expanded. */
 export function readCollapsed(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): boolean {
   try { return storage?.getItem(COLLAPSED) === '1' } catch { return false }
+}
+
+/**
+ * Whether the `other` group is folded, as the operator last left it. Only that group is remembered: the others wait for a person
+ * or run now, and one of them that stayed folded could hide, from every later Session, a ticket that came after the fold. Nothing
+ * stored, or a storage that cannot be read, folds it: it is the group that needs nobody, and the one there are the most of.
+ */
+export function readFolded(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): boolean {
+  try { return storage?.getItem(FOLDED) !== '0' } catch { return true }
+}
+
+/** One group of the dock's list as it is drawn: its name, how many tickets it holds, whether it is folded, and the cards it shows. */
+export interface DockGroupView { group: DockGroup; total: number; folded: boolean; tasks: TaskView[] }
+/**
+ * Splits the host's ranked list into the groups the dock draws, in that order, a group without a ticket left out. A folded group
+ * draws none of its tickets and takes nothing from the `budget` of cards; the open groups share it from the first on, and each
+ * shows at least its first card, so that opening a group always shows something. The header of a group cut by the budget still
+ * counts the whole group.
+ */
+export function dockGroups(tasks: readonly TaskView[], folded: readonly DockGroup[] = [], budget = DOCK_TASKS): DockGroupView[] {
+  const split = new Map<DockGroup, TaskView[]>()
+  for (const task of tasks) {
+    const group = groupOf(task)
+    const members = split.get(group)
+    if (members) members.push(task); else split.set(group, [task])
+  }
+  let left = budget
+  return [...split].map(([group, members]) => {
+    const isFolded = folded.includes(group)
+    const shown = isFolded ? [] : members.slice(0, Math.max(left, 1))
+    left -= shown.length
+    return { group, total: members.length, folded: isFolded, tasks: shown }
+  })
 }
 
 /** The message the main Session receives for a question about one ticket: a first line naming the ticket, then the question. */
@@ -137,6 +189,8 @@ export function TaskDock({ t, sessionId, input, inputActions, useInput, openSess
   const composerNow: DockInput | undefined = (useInput ?? NO_INPUT_HOOK)(state => state) ?? input
   const { data, error } = usePoll<TasksView>(() => caller(() => messages(copy.current))('GET tasks'), [], intervalMs)
   const [collapsed, setCollapsed] = useState(() => readCollapsed())
+  // The others as the operator left them; a group of theirs folded in this mount is open again on the next one.
+  const [folded, setFolded] = useState<readonly DockGroup[]>(() => readFolded() ? [OTHER] : [])
   const [selected, setSelected] = useState<string>()
   const [question, setQuestion] = useState('')
   const [notice, setNotice] = useState<string>()
@@ -153,9 +207,17 @@ export function TaskDock({ t, sessionId, input, inputActions, useInput, openSess
     setCollapsed(next)
     try { globalThis.localStorage?.setItem(COLLAPSED, next ? '1' : '0') } catch { /* a storage that cannot be written keeps the dock as it is for this mount */ }
   }
-  // The dock lists the first `DOCK_TASKS` and counts the rest; the canvas shows every one.
-  const listed = shown.tasks.slice(0, DOCK_TASKS), omitted = shown.tasks.length - listed.length
-  const picked = listed.find(task => task.id === selected)
+  const fold = (group: DockGroup) => {
+    const next = folded.includes(group) ? folded.filter(name => name !== group) : [...folded, group]
+    setFolded(next)
+    // Only the others are written down; what a person's group does now is undone by the next mount, on purpose.
+    if (group !== OTHER) return
+    try { globalThis.localStorage?.setItem(FOLDED, next.includes(OTHER) ? '1' : '0') } catch { /* a storage that cannot be written keeps the group as it is for this mount */ }
+  }
+  const groups = dockGroups(shown.tasks, folded)
+  const listed = groups.flatMap(group => group.tasks), ordinal = new Map(listed.map((task, index) => [task.id, index]))
+  // The one the operator ticked stays picked while its group is folded, so a question half written is not lost with it.
+  const picked = shown.tasks.find(task => task.id === selected)
   const ask = (event: FormEvent) => {
     event.preventDefault()
     if (!picked) return
@@ -180,8 +242,7 @@ export function TaskDock({ t, sessionId, input, inputActions, useInput, openSess
         <span className="dt-dock-count">{shown.total}</span>
       </button>
       {!collapsed && <>
-        <span className="dt-dock-summary">{counts.map(([count, key]) => <span key={key}>{t(key, { count: String(count) })}</span>)}
-          {omitted > 0 && <span>{t('dock.omitted', { count: String(omitted) })}</span>}</span>
+        <span className="dt-dock-summary">{counts.map(([count, key]) => <span key={key}>{t(key, { count: String(count) })}</span>)}</span>
         {/* Once a ticket is ticked the ask form names it, so the instruction to tick one would only be noise. */}
         {!picked && <span className="dt-dock-hint">{t('dock.hint')}</span>}
         <span className="dt-dock-spacer" />
@@ -190,28 +251,46 @@ export function TaskDock({ t, sessionId, input, inputActions, useInput, openSess
       </>}
     </div>
     {!collapsed && <ul className="dt-dock-list">
-      {listed.map((task, index) => {
-        const mark = ticketMark(t, task), on = task.id === selected, progress = taskProgress(t, task), start = started(task)
-        return <li key={task.id} className="dt-dock-card" data-tone={mark.tone} data-selected={on ? '1' : undefined}>
-          <div className="dt-dock-top">
-            <input type="checkbox" className="dt-dock-check" checked={on} aria-label={t('dock.select', { title: task.title })}
-              onChange={() => { setSelected(on ? undefined : task.id); setNotice(undefined) }} />
-            <span className="dt-dock-name" title={task.title}>{index + 1}. {task.title}</span>
-            <StageMark state={task.live && mark.dot === 'ongoing' ? 'ongoing' : mark.dot} icon={mark.icon} label={mark.label} />
-          </div>
-          {(progress.text || progress.ratio) && <div className="dt-dock-line">
-            {progress.ratio && <span className="dt-dock-ratio">{progress.ratio}</span>}
-            <span className="dt-dock-ellipsis" title={progress.text}>{progress.text}</span>
-          </div>}
-          {task.tool && <div className="dt-dock-tool"><StateDot state="ongoing" />{toolText(t, task.tool)}</div>}
-          <div className="dt-dock-meta">
-            {hasWorker(task) && <span className="dt-dock-live"><StateDot state={task.live ? 'ongoing' : 'idle'} />
-              {t(task.live ? 'dock.live' : 'dock.idle')}</span>}
-            <time dateTime={start} title={t('dock.started', { time: fullTime(start, t('lang')) })}>{when(start, t('lang'))}</time>
-            {task.sessionId && <button type="button" className="dt-dock-open"
-              onClick={() => { openSession(task.sessionId).catch(failure => setNotice(errorText(failure))) }}>{t('dock.openWorker')}</button>}
-          </div>
-        </li>
+      {groups.map(group => {
+        const name = t(groupKey(group.group)), open = !group.folded
+        return <Fragment key={group.group}>
+          {/* The header spans the grid of cards, and counts the whole group, not only what the dock lists of it. The visible name
+              is the button's accessible name, count included; the fold is its tooltip and its expanded state. */}
+          <li className="dt-dock-group" style={{ gridColumn: '1 / -1' }}>
+            <button type="button" className="dt-dock-toggle" data-group={group.group} aria-expanded={open}
+              title={t(open ? 'dock.fold' : 'dock.unfold', { group: name })} onClick={() => fold(group.group)}>
+              <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
+              <span>{name} ({group.total})</span>
+            </button>
+          </li>
+          {group.tasks.map(task => {
+            const mark = ticketMark(t, task), on = task.id === selected, progress = taskProgress(t, task), start = started(task)
+            // What a worker left for review is read where it wrote it: the one action of the card opens the worker's Session.
+            const report = task.bucket === 'review' && !!task.sessionId
+            const openWorker = () => { openSession(task.sessionId).catch(failure => setNotice(errorText(failure))) }
+            return <li key={task.id} className="dt-dock-card" data-bucket={task.bucket} data-tone={mark.tone} data-selected={on ? '1' : undefined}>
+              <div className="dt-dock-top">
+                <input type="checkbox" className="dt-dock-check" checked={on} aria-label={t('dock.select', { title: task.title })}
+                  onChange={() => { setSelected(on ? undefined : task.id); setNotice(undefined) }} />
+                <span className="dt-dock-name" title={task.title}>{ordinal.get(task.id)! + 1}. {task.title}</span>
+                <StageMark state={task.live && mark.dot === 'ongoing' ? 'ongoing' : mark.dot} icon={mark.icon} label={mark.label} />
+                {report && <Button variant="primary" size="sm" onClick={openWorker}>{t('dock.viewReport')}</Button>}
+              </div>
+              {(progress.text || progress.ratio) && <div className="dt-dock-line">
+                {progress.ratio && <span className="dt-dock-ratio">{progress.ratio}</span>}
+                <span className="dt-dock-ellipsis" title={progress.text}>{progress.text}</span>
+              </div>}
+              {task.tool && <div className="dt-dock-tool"><StateDot state="ongoing" />{toolText(t, task.tool)}</div>}
+              <div className="dt-dock-meta">
+                {hasWorker(task) && <span className="dt-dock-live"><StateDot state={task.live ? 'ongoing' : 'idle'} />
+                  {t(task.live ? 'dock.live' : 'dock.idle')}</span>}
+                <time dateTime={start} title={t('dock.started', { time: fullTime(start, t('lang')) })}>{when(start, t('lang'))}</time>
+                {/* A ticket left for review opens its worker's Session by the card's action, so it needs no second link. */}
+                {task.sessionId && !report && <button type="button" className="dt-dock-open" onClick={openWorker}>{t('dock.openWorker')}</button>}
+              </div>
+            </li>
+          })}
+        </Fragment>
       })}
     </ul>}
     {!collapsed && picked && <form className="dt-dock-ask" onSubmit={ask}>

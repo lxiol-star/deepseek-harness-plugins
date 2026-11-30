@@ -22,7 +22,7 @@ import { githubKind } from '../../src/sources/github.ts'
 import type { Health } from '../../src/sources/host.ts'
 import type { SourceKind } from '../../src/sources/kind.ts'
 import { testDeployment } from './deployment.ts'
-import type { ChildSession } from '../../src/app/views/tasks.ts'
+import { ticketBucket, type ChildSession, type TaskBucket } from '../../src/app/views/tasks.ts'
 
 export const MEMBER = 'ou_alice'
 const ALLOWED: Record<string, { id: string; name?: string }[]> = { feishu: [{ id: MEMBER, name: 'Alice' }], github: [{ id: 'alice' }] }
@@ -179,13 +179,17 @@ const openTickets = () => [...server.tickets.open, ...server.person]
 /** The task views' list of the open tickets, as the host ranks them; the first worker runs and keeps a todo list. */
 const tasksView = (): TasksView => {
   const tasks = openTickets().map((ticket, index): TaskView => ({ id: ticket.id, title: ticket.title,
-    ...ticket.stage === 'person' || ticket.stage === 'working' ? { stage: ticket.stage, action: ticket.action } : { stage: ticket.stage },
+    ...ticket.stage === 'person' || ticket.stage === 'working'
+      ? { stage: ticket.stage, action: ticket.action, bucket: ticketBucket({ stage: ticket.stage, action: ticket.action }) }
+      : { stage: ticket.stage, bucket: ticketBucket({ stage: ticket.stage }) },
     ...'note' in ticket && ticket.note ? { note: ticket.note } : {}, summary: ticket.summary ?? '', sessionId: ticket.sessionId ?? '',
     createdAt: ticket.createdAt, updatedAt: ticket.updatedAt, live: index === 0 && !!ticket.sessionId,
     ...index === 0 && ticket.sessionId ? { todos: { done: 1, total: 3, current: '补测试' } } : {} }))
+  const buckets: Record<TaskBucket, number> = { failed: 0, answer: 0, review: 0, running: 0, queued: 0, idle: 0 }
+  for (const task of tasks) buckets[task.bucket]++
   return { masterId: 'master', active: false, paused: server.settings.paused, maxWorkers: server.settings.executor.maxWorkers,
     running: tasks.filter(task => task.live).length, awaiting: tasks.filter(task => task.stage === 'person').length,
-    queued: tasks.filter(task => task.action === 'queued').length, total: tasks.length, tasks, children: server.children, conversation: [] }
+    queued: tasks.filter(task => task.action === 'queued').length, total: tasks.length, buckets, tasks, children: server.children, conversation: [] }
 }
 const settingsView = (): ApiResponse<'GET settings'> => ({
   policyVersion: 'abcdef1234567890',

@@ -8658,23 +8658,42 @@ const ticketLine = (ticketId, title) => `[ticket ${ticketId} · ${oneLine(title)
 //#endregion
 //#region src/app/views/tasks.ts
 /**
-* The tasks of the main Session as its views show them: every open ticket with its stage, its worker's latest report and todo
-* list, and whether that worker holds a slot right now, beside the main Session's own state. A read model over the store and
-* the executor's live state: it writes nothing, so the composer dock and the task canvas poll it.
+* The tasks of the main Session as its views show them: every open ticket with its stage, the group that stage puts it in
+* (`ticketBucket`: what waits for whom), its worker's latest report and todo list, and whether that worker holds a slot right
+* now, beside the main Session's own state. A read model over the store and the executor's live state: it writes nothing, so
+* the composer dock and the task canvas poll it.
 */
 /** The longest question about a ticket that the task views send, in characters. */
 const ASK_MAX = 4e3;
+/** Every bucket, first to last, which is the order the task views list them in. */
+const TASK_BUCKETS = [
+	"failed",
+	"answer",
+	"review",
+	"running",
+	"queued",
+	"idle"
+];
 /**
-* Orders tasks as the operator reads them: a worker that runs now, then what waits for a person, then the queue, then a worker
-* between turns, then a ticket waiting for a Trigger.
+* The bucket a ticket's stage puts it in, where the first rule that matches wins: a person's stage is a failed or blocked worker
+* or an undelivered input to handle (`failed`), a question to answer (`answer`) or a report to review (`review`); a working
+* ticket holds a worker slot (`running`) or waits for one (`queued`); anything else is `idle`. A worker that reported ready and
+* a worker that asks a question inside its turn both wait for a person, but not for the same thing, so they are never one group.
+* A person's stage this version has no words for is something to handle, not something to sit on.
+*/
+function ticketBucket(task) {
+	if (task.stage === "person") return task.action === "answer" ? "answer" : task.action === "review" ? "review" : "failed";
+	if (task.stage === "working") return task.action === "queued" ? "queued" : "running";
+	return "idle";
+}
+/**
+* A task's place in the order the operator reads the list: its bucket's place in `TASK_BUCKETS`, from what needs handling to
+* what waits for a Trigger.
 */
 function taskRank(task) {
-	if (task.stage === "working" && task.action !== "queued") return task.live ? 0 : 3;
-	if (task.stage === "person") return 1;
-	if (task.stage === "working") return 2;
-	return 4;
+	return TASK_BUCKETS.indexOf(task.bucket);
 }
-/** Builds the task list: the open tickets that are not dismissed, ranked, newest first within a rank. */
+/** Builds the task list: the open tickets that are not dismissed, by bucket, newest first within a bucket. */
 function tasksView(host) {
 	const tasks = host.openTickets().filter((ticket) => ticket.dismissed !== true).map((ticket) => {
 		const summary = ticketSummary(ticket), startedAt = latestAssignment(ticket)?.startedAt;
@@ -8685,6 +8704,7 @@ function tasksView(host) {
 			id: summary.id,
 			title: summary.title,
 			stage: summary.stage,
+			bucket: ticketBucket(summary),
 			..."action" in summary ? { action: summary.action } : {},
 			..."note" in summary ? { note: summary.note } : {},
 			summary: summary.summary,
@@ -8698,17 +8718,26 @@ function tasksView(host) {
 			...waiting ? { waiting } : {}
 		};
 	}).sort((one, other) => taskRank(one) - taskRank(other) || other.updatedAt.localeCompare(one.updatedAt));
-	const count = (rank) => tasks.filter((task) => taskRank(task) === rank).length;
+	const buckets = {
+		failed: 0,
+		answer: 0,
+		review: 0,
+		running: 0,
+		queued: 0,
+		idle: 0
+	};
+	for (const task of tasks) buckets[task.bucket]++;
 	const masterTool = host.tool(host.masterId);
 	return {
 		masterId: host.masterId,
 		active: host.active,
 		paused: host.paused,
 		maxWorkers: host.maxWorkers,
-		running: count(0),
-		awaiting: count(1),
-		queued: count(2),
+		running: tasks.filter((task) => task.live && task.bucket === "running").length,
+		awaiting: buckets.failed + buckets.answer + buckets.review,
+		queued: buckets.queued,
 		total: tasks.length,
+		buckets,
 		tasks,
 		...masterTool ? { masterTool } : {},
 		children: host.children(),

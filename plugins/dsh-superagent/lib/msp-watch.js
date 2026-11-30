@@ -638,7 +638,7 @@ async function runMsp(ctx, signal) {
 	const patterns = globs.length > 0 ? globs : ["**"];
 	let node;
 	try {
-		node = new (await (import("./dist-DEypBky7.js"))).MSPNode(config.nodeName, { connectPolicy: "eager" });
+		node = new (await (import("./dist-C_oUuFHr.js"))).MSPNode(config.nodeName, { connectPolicy: "eager" });
 	} catch (error) {
 		ctx.report("msp", {
 			state: "error",

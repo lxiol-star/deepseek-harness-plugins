@@ -1,11 +1,11 @@
-/** The task views of the main Session: the ticket line, the ranking, the list, the todo and reply readers, and the routes that read and ask. */
+/** The task views of the main Session: the ticket line, the buckets and the ranking, the list, the todo and reply readers, and the routes that read and ask. */
 import { expect, it, vi } from 'vitest'
 import { registerHttp, type HttpHost } from '../src/app/http.ts'
 import type { ChildSession } from '../src/app/views/tasks.ts'
 import { EXCHANGES, replyText, todosOf } from '../src/app/sessions.ts'
 import { ticketLine } from '../src/core/questions.ts'
 import type { Mandate, Ticket } from '../src/core/index.ts'
-import { DOCK_TASKS, operatorQuestion, taskRank, tasksView, type TasksHost } from '../src/app/views/tasks.ts'
+import { DOCK_TASKS, TASK_BUCKETS, operatorQuestion, taskRank, tasksView, ticketBucket, type TasksHost } from '../src/app/views/tasks.ts'
 
 const at = (minute: number) => `2026-11-24T10:${String(minute).padStart(2, '0')}:00.000Z`
 /** An open ticket as the store holds it, with whatever the test adds. */
@@ -38,32 +38,57 @@ const host = (tickets: Ticket[], overrides: Partial<TasksHost> = {}): TasksHost 
   tool: sessionId => runningTool.get(sessionId), waiting: () => false,
   children: () => children, conversation: () => conversation, ...overrides })
 
-it('orders a running worker first, then what waits for a person, then the queue, then a worker between turns, then a ticket waiting for a Trigger', () => {
-  expect([0, 3, 2, 1, 4]).toEqual([
-    taskRank({ stage: 'working', live: true }), taskRank({ stage: 'working', live: false }),
-    taskRank({ stage: 'working', action: 'queued', live: false }), taskRank({ stage: 'person', action: 'review', live: true }),
-    taskRank({ stage: 'idle', live: false })])
+it('puts a ticket in one of six groups by who waits for what: a review is not a question, and a question is not a failure', () => {
+  // What needs handling: a failed or blocked worker, or an input that never reached it.
+  for (const action of ['failed', 'blocked', 'delivery'] as const) expect(ticketBucket({ stage: 'person', action })).toBe('failed')
+  // A worker asking inside its turn, and a worker that finished and reported ready: both wait for a person, not for the same thing.
+  expect(ticketBucket({ stage: 'person', action: 'answer' })).toBe('answer')
+  expect(ticketBucket({ stage: 'person', action: 'review' })).toBe('review')
+  // A worker that holds a slot, and one that waits for a slot.
+  expect(ticketBucket({ stage: 'working' })).toBe('running')
+  expect(ticketBucket({ stage: 'working', action: 'queued' })).toBe('queued')
+  // A worker between turns, waiting for a Trigger.
+  expect(ticketBucket({ stage: 'idle' })).toBe('idle')
+  // A person's stage this version has no name for is something to handle, not something to sit on.
+  expect(ticketBucket({ stage: 'person', action: 'escalated' })).toBe('failed')
+  // The groups read from what needs handling to what waits for a Trigger.
+  expect(TASK_BUCKETS.map(bucket => taskRank({ bucket }))).toEqual([0, 1, 2, 3, 4, 5])
 })
 
-it('lists the open tickets that are not dismissed in that order, each with its worker Session, start, report and todo list, and counts the rest', () => {
-  const view = tasksView(host(running, { tool: sessionId => sessionId === 'master' ? { name: 'bash', since: at(11) } : runningTool.get(sessionId) }))
+it('lists the open tickets that are not dismissed by who waits for what, newest first within a group, each with its group and the counts of them all', () => {
+  const failed = ticket('failed', { title: '登录仍报错', assignments: [{ ...started,
+    report: { state: 'failed' as const, summary: 'LlmError: 429', at: at(6) } }] })
+  const view = tasksView(host([...running, failed], { tool: sessionId => sessionId === 'master' ? { name: 'bash', since: at(11) } : runningTool.get(sessionId) }))
   expect(view.masterTool).toEqual({ name: 'bash', since: at(11) })
   // A child the main Session started itself is carried beside the tickets, not among them.
   expect(view.children).toEqual([{ id: 'child-a', parentId: 'master', title: '读者', origin: 'subagent', live: true }])
-  expect(view.tasks.map(task => task.id)).toEqual(['run', 'answer', 'review', 'queue', 'idle'])
-  expect(view).toMatchObject({ masterId: 'master', active: true, paused: false, maxWorkers: 2, running: 1, awaiting: 2, queued: 1,
-    total: 5, conversation })
+  // A failure to handle, a question to answer, a report to review, the worker that runs, the queue, then a ticket waiting for a Trigger.
+  expect(view.tasks.map(task => task.id)).toEqual(['failed', 'answer', 'review', 'run', 'queue', 'idle'])
+  expect(view.tasks.map(task => task.bucket)).toEqual(['failed', 'answer', 'review', 'running', 'queued', 'idle'])
+  // Every group is counted, and the six add up to the list.
+  expect(view.buckets).toEqual({ failed: 1, answer: 1, review: 1, running: 1, queued: 1, idle: 1 })
+  expect(Object.values(view.buckets).reduce((sum, count) => sum + count, 0)).toBe(view.tasks.length)
+  expect(view).toMatchObject({ masterId: 'master', active: true, paused: false, maxWorkers: 2, running: 1, awaiting: 3, queued: 1,
+    total: 6, conversation })
   // A worker that runs keeps its start, its latest report and the todo list it last wrote; the panel's own fields stay with the panel.
-  expect(view.tasks[0]).toEqual({ id: 'run', title: '修复回归', stage: 'working', summary: 'changed two files', sessionId: 'worker-run',
+  expect(view.tasks[3]).toEqual({ id: 'run', title: '修复回归', stage: 'working', bucket: 'running', summary: 'changed two files', sessionId: 'worker-run',
     createdAt: at(0), startedAt: at(5), updatedAt: at(1), live: true, todos: { done: 1, total: 3, current: '补测试' },
     tool: { name: 'read', since: at(9) } })
   // No Session, no tool: a ticket still waiting for a worker says nothing about what runs.
-  expect('tool' in view.tasks[3]!).toBe(false)
+  expect('tool' in view.tasks[4]!).toBe(false)
   // A ticket still waiting for a worker has no Session and no start.
-  expect(view.tasks[3]).toMatchObject({ id: 'queue', stage: 'working', action: 'queued', sessionId: '', summary: '', live: false })
-  expect('startedAt' in view.tasks[3]!).toBe(false)
+  expect(view.tasks[4]).toMatchObject({ id: 'queue', stage: 'working', action: 'queued', bucket: 'queued', sessionId: '', summary: '', live: false })
+  expect('startedAt' in view.tasks[4]!).toBe(false)
   // What waits for the person says what they must do.
-  expect(view.tasks[1]).toMatchObject({ id: 'answer', stage: 'person', action: 'answer', note: { text: '用哪种蓝？', error: false } })
+  expect(view.tasks[1]).toMatchObject({ id: 'answer', stage: 'person', action: 'answer', bucket: 'answer', note: { text: '用哪种蓝？', error: false } })
+  expect(view.tasks[0]).toMatchObject({ id: 'failed', stage: 'person', action: 'failed', bucket: 'failed', note: { text: 'LlmError: 429', error: true } })
+})
+
+it('counts a group with no ticket as zero, and nothing else', () => {
+  // Tickets waiting for a worker alone: every other group is empty, and still named.
+  const many = Array.from({ length: 3 }, (_, index) => ticket(`t${index}`))
+  expect(tasksView(host(many)).buckets).toEqual({ failed: 0, answer: 0, review: 0, running: 0, queued: 3, idle: 0 })
+  expect(tasksView(host([])).buckets).toEqual({ failed: 0, answer: 0, review: 0, running: 0, queued: 0, idle: 0 })
 })
 
 it('carries what a worker\'s Session says beyond the ticket: that it waits for the operator inside its turn', () => {
@@ -147,8 +172,9 @@ it('carries the workspace tower missions with the tickets, and still answers whe
 })
 
 it('answers the task list from the store, the executor and the sessions, and carries a question to the main Session', async () => {
-  const ask = vi.fn(), stored = ticket('abc', { title: '修复登录', assignments: [started] })
-  const call = serve({ masterId: 'master', store: { tickets: { open: () => [stored], get: (id: string) => id === 'abc' ? stored : undefined },
+  const ask = vi.fn(), stored = ticket('abc', { title: '修复登录', assignments: [started] }),
+    left = ticket('def', { title: '补测试', assignments: [review] })
+  const call = serve({ masterId: 'master', store: { tickets: { open: () => [stored, left], get: (id: string) => id === 'abc' ? stored : undefined },
     settings: () => ({ paused: true, executor: { maxWorkers: 3 } }) },
     executor: { running: (item: Ticket) => item.id === 'abc' },
     sessions: { active: () => false, todoList: () => undefined, toolNow: (id: string) => id === 'worker-abc' ? { name: 'bash', since: 'now' } : undefined,
@@ -158,9 +184,17 @@ it('answers the task list from the store, the executor and the sessions, and car
   const read = await call('GET', 'tasks')
   expect(read.status).toBe(200)
   // What the worker's Session says comes from the sessions, as its running state comes from the executor.
-  expect(read.body).toMatchObject({ masterId: 'master', active: false, paused: true, maxWorkers: 3, running: 1, awaiting: 0, total: 1,
-    tasks: [{ id: 'abc', title: '修复登录', live: true, sessionId: 'worker-abc', tool: { name: 'bash', since: 'now' }, waiting: true }],
+  expect(read.body).toMatchObject({ masterId: 'master', active: false, paused: true, maxWorkers: 3, running: 1, awaiting: 1, total: 2,
+    // The report left for review reads before the worker that runs, each in its group.
+    tasks: [{ id: 'def', title: '补测试', bucket: 'review', live: false, sessionId: 'worker-def' },
+      { id: 'abc', title: '修复登录', bucket: 'running', live: true, sessionId: 'worker-abc', tool: { name: 'bash', since: 'now' }, waiting: true }],
     children: [{ id: 'child-a', parentId: 'master', title: '读者', origin: 'subagent', live: true }], conversation: [] })
+  // The groups are counted as the list is grouped: each count is the number of tasks of that group, an empty group included.
+  expect(read.body.buckets).toEqual({ failed: 0, answer: 0, review: 1, running: 1, queued: 0, idle: 0 })
+  const tasks = read.body.tasks as { bucket: string }[]
+  for (const [bucket, count] of Object.entries(read.body.buckets as Record<string, number>)) {
+    expect(tasks.filter(task => task.bucket === bucket)).toHaveLength(count)
+  }
   const asked = await call('POST', 'tasks/abc/ask', { question: '  到哪一步了？ ' })
   expect(asked).toEqual({ status: 200, body: { delivered: 'queued' } })
   expect(ask).toHaveBeenCalledOnce()

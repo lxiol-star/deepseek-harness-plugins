@@ -88,7 +88,8 @@ it('hands the dock entry every composer prop the slot passes, so a live draft is
   // The slot entry is `MountedDock`: a prop it forgets to hand on never reaches the dock, however well the dock handles it.
   const open = serve()
   open.current = { masterId: 'master', active: false, paused: false, maxWorkers: 3, running: 1, awaiting: 0, queued: 0, total: 1, conversation: [],
-    tasks: [{ id: 'abc', title: '修复登录', stage: 'working', summary: '', sessionId: 'worker-abc', createdAt: '2026-11-24T10:00:00.000Z',
+    buckets: { failed: 0, answer: 0, review: 0, running: 1, queued: 0, idle: 0 },
+    tasks: [{ id: 'abc', title: '修复登录', stage: 'working', bucket: 'running', summary: '', sessionId: 'worker-abc', createdAt: '2026-11-24T10:00:00.000Z',
       updatedAt: '2026-11-24T10:00:00.000Z', live: true }] }
   const made = fixture([]), { entries } = made
   const ctx = { ...made.ctx, get: (name: string) => name === 'layout' ? { selectPanel: vi.fn() } : undefined }
