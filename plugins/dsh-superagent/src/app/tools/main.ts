@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { z } from 'zod'
-import { UserError, followupOwners, key, reasonText, type Decision, type DecisionKind, type EngineForMainSession, type EngineForPeople }
+import { UserError, followupOwners, key, liveTicket, reasonText, type Decision, type DecisionKind, type EngineForMainSession, type EngineForPeople }
   from '../../core/index.ts'
 import { IM_WORDS, NOTE_WORDS, wordCount } from '../../infra/text.ts'
 import { AssessmentSchema, EvalReadSchema, WorktreeNameSchema, type MasterAssessor } from '../assessment.ts'
@@ -21,7 +21,7 @@ const RoutingNoteSchema = z.string().trim()
   .describe(`Optional routing background or explicit human constraint, at most ${NOTE_WORDS} words. Never add implementation instructions or replace the original source.`)
 export interface MainToolsHost {
   readonly context: Context
-  readonly engine: Pick<EngineForMainSession, 'decide' | 'attach' | 'reply' | 'requestStatus' | 'note' | 'operatorTask' | 'dismissTicket'> & EngineForPeople
+  readonly engine: Pick<EngineForMainSession, 'decide' | 'attach' | 'reply' | 'requestStatus' | 'note' | 'operatorTask' | 'dismissTicket' | 'closeTicket'> & EngineForPeople
   readonly store: Pick<Store, 'tickets' | 'triggers' | 'threads' | 'atomic' | 'replyStatus' | 'settings'>
   readonly prompts: Pick<Prompts, 'preview' | 'save'>
   readonly sessions: Pick<Sessions, 'status' | 'notify' | 'delivery' | 'modelRetry'>
@@ -195,9 +195,22 @@ export function mainTools(host: MainToolsHost, agent: Agent): Tool[] {
     }),
     tool({
       name: 'orchestrator_ticket_dismiss',
-      description: 'Clear a failed, blocked or finished ticket from the lists when asked; an open one is stopped first.',
+      description: 'Clear a ticket\'s record from the lists when asked; an open one is ended first. To close work and keep its record, use orchestrator_ticket_close.',
       schema: z.object({ ticket_id: z.string() }).strict(),
       execute: async args => routed(host, { reason: 'Dismissed the ticket record', ticketId: host.engine.dismissTicket(args.ticket_id).id }),
+    }),
+    tool({
+      name: 'orchestrator_ticket_close',
+      description: 'Close an open ticket and keep its record: completed when its worker reported ready and the operator accepts the work; dropped when nothing is left to do; stopped when the operator calls the work off. Unread messages are let go.',
+      schema: z.object({ ticket_id: z.string(), outcome: z.enum(['completed', 'dropped', 'stopped']) }).strict(),
+      execute: async args => {
+        const before = host.store.tickets.get(args.ticket_id)
+        const unread = before && liveTicket(before) ? before.undelivered.length : 0
+        const ticket = host.engine.closeTicket(args.ticket_id, args.outcome)
+        const reason = !before || !liveTicket(before) ? `The ticket already ended as ${ticket.ended?.outcome}; nothing changed`
+          : `Closed the ticket as ${args.outcome}${unread ? `; its worker never received ${unread} of its messages, which were let go` : ''}`
+        return routed(host, { reason, ticketId: ticket.id })
+      },
     }),
     tool({
       name: 'orchestrator_ticket_request_status',

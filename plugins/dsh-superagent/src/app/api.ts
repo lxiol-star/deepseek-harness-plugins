@@ -8,7 +8,9 @@ import type { SettingsView } from './views/settings.ts'
 import type { SourceStatusView } from './views/sources.ts'
 import type { DecisionListView, SearchView, ThreadDetailView, ThreadListView } from './views/threads.ts'
 import type { TicketListView } from './views/tickets.ts'
-import type { TasksView } from './views/tasks.ts'
+import type { BatchClosePreview, TasksView, TaskBucket } from './views/tasks.ts'
+import type { TicketOutcome } from '../core/index.ts'
+import type { CloseOutcome } from '../core/tickets.ts'
 
 export const TICKET_FILTERS = ['open', 'person', 'working', 'idle', 'ended'] as const
 export const THREAD_FILTERS = ['subscribed', 'evaluating', 'recent', 'all'] as const
@@ -17,6 +19,16 @@ export type ThreadFilter = typeof THREAD_FILTERS[number]
 interface Paged { offset?: number; limit?: number }
 /** Whether a context update was already injected into the main Session or is still pending delivery. */
 type Delivery = 'injected' | 'pending'
+/**
+ * What a confirmed batch close did: the tickets it closed; those it left alone, because each ended or left its group between the
+ * preview and the confirm; and the Inputs the ends let go.
+ */
+export interface CloseBatchResult {
+  outcome: CloseOutcome
+  closed: string[]
+  skipped: { id: string; reason: 'ended' | 'moved' }[]
+  unreadDropped: number
+}
 
 export interface Api {
   'GET state': { response: StateView }
@@ -44,6 +56,19 @@ export interface Api {
   'POST tickets/:id/retry': { response: { retried: true } }
   'POST tickets/:id/stop': { response: { stopped: true } }
   'POST tickets/:id/dismiss': { response: { dismissed: true } }
+  /**
+   * Closes one open ticket on a person's word, as its work being done, nothing being left to do, or the person stopping it; the
+   * record stays in the history. `unreadDropped` counts the Inputs its worker never received, which the end let go. A ticket that
+   * ended already is left as it ended: `closed` is false and `outcome` is the one it ended with, which a Thread's close may have set.
+   */
+  'POST tickets/close': { body: { ticket_id: string; outcome: CloseOutcome; reason?: string }; response: { closed: boolean; outcome: TicketOutcome; unreadDropped: number } }
+  /**
+   * What closing every ticket of the groups named would do, which a person reads before confirming: the tickets, the Inputs their
+   * ends let go, and a token that confirms it once, within a few minutes, for that list and no other.
+   */
+  'POST tickets/close/preview': { body: { buckets: TaskBucket[] }; response: BatchClosePreview & { token: string } }
+  /** Closes each ticket its preview listed that is still open and still in its group, and says which it left alone. */
+  'POST tickets/close/confirm': { body: { token: string }; response: CloseBatchResult }
   'POST executor/pause': { body: { paused: boolean }; response: { paused: boolean } }
   'PUT settings/:block': { body: { value: unknown; revision: number }; response: { revision: number; restarting: boolean } }
   'GET policy/history': { response: HistoryView }

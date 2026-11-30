@@ -8,7 +8,7 @@ import { ticketBucket } from '../src/app/views/tasks.ts'
 import type { TaskView, TasksView } from '../src/client/api.ts'
 import { askThroughComposer, dockDot, dockGroups, readCollapsed, readFolded, TaskDock, taskProgress, taskQuestion, type DockInput, type DockInputActions, type UseInput } from '../src/client/dock.tsx'
 import { zh } from '../src/client/locales.ts'
-import { all, click, settle, translator, type as typeInto, composerHook } from './fixtures/panel.tsx'
+import { all, click, find, settle, tab, translator, type as typeInto, composerHook } from './fixtures/panel.tsx'
 import { server, usePanelServer } from './fixtures/panel-server.ts'
 
 /** An open ticket as the host lists it, in the bucket its stage puts it in unless the test says otherwise. */
@@ -170,20 +170,167 @@ it('shares its cards among the open groups from the first on, and counts every g
   expect(dockGroups([review('b'), stray, nameless]).map(group => [group.group, group.tasks.map(task => task.id)])).toEqual([['review', ['b']], ['other', ['s', 'n']]])
 })
 
-it('offers a ticket left for review its report to read first, and nothing to accept or close it with', async () => {
+it('offers a ticket left for review its report to read first, and the close of it as a control of its own', async () => {
   server.tasks = snapshot([review('b'), running('a'), answer('q')])
   await mount()
   const [left] = cards()
   expect(left!.dataset.bucket).toBe('review')
-  // The one action of the card opens the worker's Session where the report is; there is no second link to that Session, and no
-  // way to end the ticket from the dock: whether to accept it is decided after reading, not here.
-  expect(words(left!)).toEqual(['查看报告'])
+  // The report button opens the worker's Session where the report is, and does nothing else: there is no second link to that
+  // Session. Closing is the `⋯` beside it, its own control, which opens a dialog and tells the host nothing yet, so one is never
+  // pressed for the other; how the ticket ends is decided in that dialog, after reading.
+  expect(words(left!)).toEqual(['查看报告', '⋯'])
   expect(left!.querySelector('.dt-dock-open')).toBeNull()
   await click('查看报告')
   expect(opened).toHaveBeenCalledOnce()
   expect(opened).toHaveBeenCalledWith('worker-b')
-  // The other groups keep the link to the worker's Session, and no other action.
-  expect(cards().slice(1).map(card => words(card))).toEqual([['执行器会话'], ['执行器会话']])
+  // The other groups keep the link to the worker's Session, beside the close every card has, which sits on the card's first row.
+  expect(cards().slice(1).map(card => words(card))).toEqual([['⋯', '执行器会话'], ['⋯', '执行器会话']])
+})
+
+const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]')
+const pickedOutcome = () => all('[role="tab"][aria-selected="true"]').map(tab => tab.textContent)
+const sent = (path: string) => server.requests.filter(request => request.method === 'POST' && request.path === path)
+/** What the dock says with no ticket ticked, where its notices go. */
+const said = () => document.querySelector('.dt-dock-head [role="status"]')?.textContent ?? null
+
+it('closes one ticket as the operator picks, after a dialog that says what will happen, and tells the host once', async () => {
+  server.tasks = snapshot([review('b'), running('a')])
+  server.closeUnread = 2
+  await mount()
+  // The spy is the file's, so what earlier tests opened is counted apart from what this one does.
+  const sessionsOpened = opened.mock.calls.length
+  const close = find('关闭「任务 b」')
+  // The button names what it does and that it opens a dialog, not a menu.
+  expect(close.getAttribute('aria-haspopup')).toBe('dialog')
+  close.focus()
+  await click(close)
+  // The dialog names the ticket and offers the outcome the group suggests — work left for review is done — with its reason in words.
+  expect(dialog()!.textContent).toContain(zh['dock.closeOneLead'].replace('{title}', '任务 b'))
+  expect(pickedOutcome()).toEqual(['已完成'])
+  expect(dialog()!.textContent).toContain(zh['dock.closeHint.completed'])
+  expect(dialog()!.textContent).toContain(zh['dock.closeUnreadHint'])
+  expect(sent('tickets/close')).toEqual([])
+  // Focus came into the dialog, and Escape gives it back to the button that opened it, with nothing sent.
+  expect(document.activeElement).toBe(dialog())
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+  await settle()
+  expect(dialog()).toBeNull()
+  expect(document.activeElement).toBe(close)
+  expect(sent('tickets/close')).toEqual([])
+  await click(close)
+  await click(tab('人工停止'))
+  expect(pickedOutcome()).toEqual(['人工停止'])
+  expect(dialog()!.textContent).toContain(zh['dock.closeHint.stopped'])
+  await typeInto(document.querySelector<HTMLInputElement>('[role="dialog"] input')!, '方向变了')
+  await click('确认关闭')
+  // One request, with the outcome picked and the reason typed; the dialog goes, and the dock says what became of the ticket.
+  expect(server.closes).toEqual([{ ticket_id: 'b', outcome: 'stopped', reason: '方向变了' }])
+  expect(dialog()).toBeNull()
+  expect(said()).toBe(zh['dock.closedOne'].replace('{title}', '任务 b') + zh['dock.closedUnread'].replace('{count}', '2'))
+  // The `⋯` is its own control: closing never opened the worker's Session.
+  expect(opened.mock.calls.length).toBe(sessionsOpened)
+})
+
+it('closes a ticket without a reason when none is typed, as the outcome the group suggested', async () => {
+  server.tasks = snapshot([running('a')])
+  await mount()
+  await click(find('关闭「任务 a」'))
+  // Work that runs is stopped by closing it, which is the outcome offered first.
+  expect(pickedOutcome()).toEqual(['人工停止'])
+  await click('确认关闭')
+  expect(server.closes).toEqual([{ ticket_id: 'a', outcome: 'stopped' }])
+  expect(said()).toBe(zh['dock.closedOne'].replace('{title}', '任务 a'))
+})
+
+it('offers a batch only where one outcome fits the whole group, and closes the review group as completed after the host\'s preview', async () => {
+  server.closePreview = { token: 'tok-1', outcome: 'completed', unreadWillDrop: 2, tickets: [
+    { id: 'b', title: '任务 b', bucket: 'review', progress: '8/8', unread: 2 }, { id: 'c', title: '任务 c', bucket: 'review', unread: 0 }] }
+  server.closeResult = { outcome: 'completed', closed: ['b', 'c'], skipped: [], unreadDropped: 2 }
+  server.tasks = snapshot([failed('f'), review('b'), answer('q'), running('a'), review('c')])
+  await mount()
+  // The failed, the questions, and the work that runs have no batch: each of their tickets takes a person's own judgement.
+  expect(all('.dt-dock-batch').map(button => [button.dataset.group, button.textContent])).toEqual([['review', '全部标记完成']])
+  await click('全部标记完成')
+  // The host is asked what would end for that group alone, and the dialog is its list: the tickets, their progress, and what
+  // each end lets go. The running ticket and the rest are not in it.
+  expect(server.closePreviews).toEqual([['review']])
+  expect(sent('tickets/close')).toEqual([])
+  expect(all('[data-ticket]').map(item => [item.dataset.ticket, item.textContent])).toEqual([
+    ['b', '任务 b8/82 条未读'], ['c', '任务 c']])
+  expect(dialog()!.textContent).toContain(zh['dock.closeBatchLead'].replace('{count}', '2'))
+  expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe(zh['dock.closeUnreadMany'].replace('{count}', '2'))
+  // A batch has the one outcome of its group, said and not offered: nothing in the list takes another.
+  expect(dialog()!.textContent).toContain(zh['dock.closeOutcome'] + zh['outcome.completed'])
+  expect(pickedOutcome()).toEqual([])
+  await click('确认关闭')
+  // One request, carrying the token of that list and nothing else: what closes is what was shown.
+  expect(server.closeConfirms).toEqual(['tok-1'])
+  expect(sent('tickets/close')).toEqual([])
+  expect(dialog()).toBeNull()
+  expect(said()).toBe(zh['dock.closedBatch'].replace('{count}', '2'))
+})
+
+it('closes the queue and the idle tickets together as dropped, from their header, without unfolding them', async () => {
+  server.closePreview = { token: 'tok-2', outcome: 'dropped', unreadWillDrop: 0, tickets: [
+    { id: 'q', title: '任务 q', bucket: 'queued', unread: 0 }, { id: 'i', title: '任务 i', bucket: 'idle', unread: 0 }] }
+  server.tasks = snapshot([queued('q'), idle('i')])
+  await mount()
+  expect(cards()).toEqual([])
+  expect(all('.dt-dock-batch').map(button => [button.dataset.group, button.textContent])).toEqual([['other', '全部关闭（无需处理）']])
+  await click('全部关闭（无需处理）')
+  expect(server.closePreviews).toEqual([['queued', 'idle']])
+  expect(all('[data-ticket]').map(item => item.dataset.ticket)).toEqual(['q', 'i'])
+  // Nothing is dropped unread here, and the dialog says so as plainly as it would have warned.
+  expect(dialog()!.querySelector('[role="alert"]')).toBeNull()
+  expect(dialog()!.textContent).toContain(zh['dock.closeUnreadNone'])
+  await click('取消')
+  expect(dialog()).toBeNull()
+  expect(server.closeConfirms).toEqual([])
+})
+
+it('reports what a confirm left alone, and refuses to confirm twice', async () => {
+  server.closePreview = { token: 'tok-3', outcome: 'completed', unreadWillDrop: 0, tickets: [{ id: 'b', title: '任务 b', bucket: 'review', unread: 0 },
+    { id: 'c', title: '任务 c', bucket: 'review', unread: 0 }] }
+  server.closeResult = { outcome: 'completed', closed: ['b'], skipped: [{ id: 'c', reason: 'ended' }], unreadDropped: 0 }
+  server.tasks = snapshot([review('b'), review('c')])
+  await mount()
+  await click('全部标记完成')
+  await click('确认关闭')
+  expect(server.closeConfirms).toEqual(['tok-3'])
+  // A ticket that ended on its own between the preview and the confirm is named in the count, not closed nor forgotten.
+  expect(said()).toBe(zh['dock.closedBatch'].replace('{count}', '1') + zh['dock.closedSkipped'].replace('{count}', '1'))
+  // The token is spent: a second confirm would need a second preview, and the dock sends none.
+  expect(server.closeConfirms).toHaveLength(1)
+})
+
+it('says when the host refuses a preview or a confirm, and sends no close of its own', async () => {
+  server.tasks = snapshot([review('b')])
+  server.closeRefused = 'The review group is not closed in bulk: each of its tickets takes a person\'s own judgement.'
+  await mount()
+  await click('全部标记完成')
+  expect(dialog()).toBeNull()
+  expect(said()).toBe(server.closeRefused)
+  expect(server.closeConfirms).toEqual([])
+  // A confirm the host refuses — a preview that expired — closes the dialog: its list is no longer what the host would close.
+  server.closeRefused = undefined
+  server.closePreview = { token: 'tok-4', outcome: 'completed', unreadWillDrop: 0, tickets: [{ id: 'b', title: '任务 b', bucket: 'review', unread: 0 }] }
+  server.closeConfirmRefused = 'This preview expired or was confirmed already. Preview the group again.'
+  await click('全部标记完成')
+  expect(dialog()).not.toBeNull()
+  await click('确认关闭')
+  expect(dialog()).toBeNull()
+  expect(said()).toBe(server.closeConfirmRefused)
+  expect(sent('tickets/close')).toEqual([])
+})
+
+it('says a group has nothing to close instead of asking for a confirm of an empty list', async () => {
+  server.closePreview = { token: 'tok-5', outcome: 'completed', unreadWillDrop: 0, tickets: [] }
+  server.tasks = snapshot([review('b')])
+  await mount()
+  await click('全部标记完成')
+  expect(dialog()).toBeNull()
+  expect(said()).toBe(zh['dock.closeEmpty'])
+  expect(server.closeConfirms).toEqual([])
 })
 
 it('collapses to its pill, remembers that, and expands again', async () => {

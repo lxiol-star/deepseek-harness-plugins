@@ -41,6 +41,13 @@ interface Reply {
   reused: boolean;
 }
 //#endregion
+//#region src/core/tickets.d.ts
+/**
+ * What a person closes a ticket as: its work is done (`completed`), nothing is left to do (`dropped`), or they stopped it
+ * (`stopped`). `merged` and `closed` are facts of the Threads a ticket follows (see `Tickets.threadClosed`), not a person's word.
+ */
+type CloseOutcome = Extract<TicketOutcome, 'completed' | 'dropped' | 'stopped'>;
+//#endregion
 //#region src/core/assignments.d.ts
 /** What an Assignment reports: a worker's report, or the Executor's own (`waiting` after an idle turn, `failed` after an error). */
 interface WorkerReport {
@@ -169,8 +176,16 @@ declare class Engine {
    */
   stopTicket(ticketId: string, reason?: string): Ticket;
   /**
-   * A person clears a ticket from the panel: an open one is ended as stopped by a person first, and the record is marked
-   * dismissed so lists leave it out. The stored history keeps it.
+   * A person closes a ticket as its work being done (`completed`), as having nothing left to do (`dropped`), or as stopped by
+   * them (`stopped`), saying why in `reason`: an open ticket ends so, and its record stays in the history and the lists of
+   * ended tickets, where `dismissTicket` hides it. Its worker never receives the messages that waited for it, as at any end.
+   * A ticket that ended already is left as it ended.
+   * @throws UserError when the ticket is unknown.
+   */
+  closeTicket(ticketId: string, outcome: CloseOutcome, reason?: string): Ticket;
+  /**
+   * A person clears a ticket from the panel: an open one is ended by a person first, as completed when its worker reported
+   * ready and as stopped otherwise, and the record is marked dismissed so lists leave it out. The stored history keeps it.
    * @throws UserError when the ticket is unknown.
    */
   dismissTicket(ticketId: string): Ticket;
@@ -249,9 +264,9 @@ declare class Engine {
 /** What Sources ask and tell the Engine. */
 type EngineForSources = Pick<Engine, 'receive' | 'bindThread' | 'threadClosed'>;
 /** What the main Session asks of the Engine. */
-type EngineForMainSession = Pick<Engine, 'candidate' | 'candidateDelivered' | 'decide' | 'attach' | 'reply' | 'requestStatus' | 'note' | 'operatorTask' | 'dismissTicket'>;
+type EngineForMainSession = Pick<Engine, 'candidate' | 'candidateDelivered' | 'decide' | 'attach' | 'reply' | 'requestStatus' | 'note' | 'operatorTask' | 'dismissTicket' | 'closeTicket'>;
 /** What people ask of the Engine, through the panel or the main Session. */
-type EngineForPeople = Pick<Engine, 'stopTicket' | 'retryTicket' | 'reevaluate' | 'unsubscribe' | 'dismiss' | 'dismissTicket'>;
+type EngineForPeople = Pick<Engine, 'stopTicket' | 'retryTicket' | 'reevaluate' | 'unsubscribe' | 'dismiss' | 'dismissTicket' | 'closeTicket'>;
 /** What Settings tells the Engine. */
 type EngineForSettings = Pick<Engine, 'policyChanged'>;
 /** What the Executor tells the Engine, and what its workers ask of it. */
