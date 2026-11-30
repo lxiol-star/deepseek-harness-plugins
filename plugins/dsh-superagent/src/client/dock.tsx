@@ -68,7 +68,7 @@ const DOCK_TASKS = 12
 
 /** The storage key and value that remember a collapsed dock across Sessions and reloads. */
 const COLLAPSED = 'dsh-superagent.dock.collapsed'
-/** The storage key that remembers the dock's folded groups across Sessions and reloads, as a JSON list of their names. */
+/** The storage key and value that remember the folded `other` group across Sessions and reloads. */
 const FOLDED = 'dsh-superagent.dock.folded'
 /**
  * The one group of the dock's list that is not a bucket: the tickets waiting for a worker slot and those waiting for a Trigger,
@@ -77,6 +77,9 @@ const FOLDED = 'dsh-superagent.dock.folded'
 export const OTHER = 'other'
 /** A group of the dock's list: a bucket by its name, or `other` for the queue and the idle tickets together. */
 export type DockGroup = TaskView['bucket'] | typeof OTHER
+/** The buckets the dock heads by their own name; every other ticket, the queue and the idle ones, is one of the others. */
+const NAMED: readonly TaskView['bucket'][] = ['failed', 'answer', 'review', 'running']
+const groupOf = (task: TaskView): DockGroup => NAMED.includes(task.bucket) ? task.bucket : OTHER
 /** The words that name a group. */
 const groupKey = (group: DockGroup): DshSuperagentKey => group === OTHER ? 'dock.other' : `bucket.${group}`
 /** How often the dock reads the task list; a hidden page polls six times more slowly. */
@@ -92,14 +95,12 @@ export function readCollapsed(storage: Pick<Storage, 'getItem'> | undefined = gl
 }
 
 /**
- * The groups the operator folded, as they last left them. A storage that cannot be read, or one that holds no list yet, folds
- * `other` alone: it is the group that needs nobody, and the one there are the most of.
+ * Whether the `other` group is folded, as the operator last left it. Only that group is remembered: the others wait for a person
+ * or run now, and one of them that stayed folded could hide, from every later Session, a ticket that came after the fold. Nothing
+ * stored, or a storage that cannot be read, folds it: it is the group that needs nobody, and the one there are the most of.
  */
-export function readFolded(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): DockGroup[] {
-  try {
-    const value: unknown = JSON.parse(storage?.getItem(FOLDED) ?? 'null')
-    return Array.isArray(value) ? value.filter((group): group is DockGroup => typeof group === 'string') : [OTHER]
-  } catch { return [OTHER] }
+export function readFolded(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): boolean {
+  try { return storage?.getItem(FOLDED) !== '0' } catch { return true }
 }
 
 /** One group of the dock's list as it is drawn: its name, how many tickets it holds, whether it is folded, and the cards it shows. */
@@ -113,7 +114,7 @@ export interface DockGroupView { group: DockGroup; total: number; folded: boolea
 export function dockGroups(tasks: readonly TaskView[], folded: readonly DockGroup[] = [], budget = DOCK_TASKS): DockGroupView[] {
   const split = new Map<DockGroup, TaskView[]>()
   for (const task of tasks) {
-    const group: DockGroup = task.bucket === 'queued' || task.bucket === 'idle' ? OTHER : task.bucket
+    const group = groupOf(task)
     const members = split.get(group)
     if (members) members.push(task); else split.set(group, [task])
   }
@@ -188,7 +189,8 @@ export function TaskDock({ t, sessionId, input, inputActions, useInput, openSess
   const composerNow: DockInput | undefined = (useInput ?? NO_INPUT_HOOK)(state => state) ?? input
   const { data, error } = usePoll<TasksView>(() => caller(() => messages(copy.current))('GET tasks'), [], intervalMs)
   const [collapsed, setCollapsed] = useState(() => readCollapsed())
-  const [folded, setFolded] = useState(() => readFolded())
+  // The others as the operator left them; a group of theirs folded in this mount is open again on the next one.
+  const [folded, setFolded] = useState<readonly DockGroup[]>(() => readFolded() ? [OTHER] : [])
   const [selected, setSelected] = useState<string>()
   const [question, setQuestion] = useState('')
   const [notice, setNotice] = useState<string>()
@@ -208,7 +210,9 @@ export function TaskDock({ t, sessionId, input, inputActions, useInput, openSess
   const fold = (group: DockGroup) => {
     const next = folded.includes(group) ? folded.filter(name => name !== group) : [...folded, group]
     setFolded(next)
-    try { globalThis.localStorage?.setItem(FOLDED, JSON.stringify(next)) } catch { /* a storage that cannot be written keeps the groups as they are for this mount */ }
+    // Only the others are written down; what a person's group does now is undone by the next mount, on purpose.
+    if (group !== OTHER) return
+    try { globalThis.localStorage?.setItem(FOLDED, next.includes(OTHER) ? '1' : '0') } catch { /* a storage that cannot be written keeps the group as it is for this mount */ }
   }
   const groups = dockGroups(shown.tasks, folded)
   const listed = groups.flatMap(group => group.tasks), ordinal = new Map(listed.map((task, index) => [task.id, index]))

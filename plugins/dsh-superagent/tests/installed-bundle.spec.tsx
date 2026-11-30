@@ -33,7 +33,7 @@ const HOME_DIR = process.env.DSH_HOME ?? join(homedir(), '.dsh')
 const PROFILE = process.env.DSH_PROFILE ?? 'desktop'
 const INSTALLED = join(HOME_DIR, 'profiles', PROFILE, 'node_modules', 'dsh-superagent')
 const MASTER = 'orchestrator-403aaf2da5bdbf4ea9494bb42dcc40d9'
-const TASK = { id: 'abc123', title: '修复登录跳转', stage: 'working', summary: 'changed two files', sessionId: 'worker-abc123',
+const TASK = { id: 'abc123', title: '修复登录跳转', stage: 'working', bucket: 'running', summary: 'changed two files', sessionId: 'worker-abc123',
   createdAt: '2026-11-24T11:00:00.000Z', startedAt: '2026-11-24T11:05:00.000Z', updatedAt: '2026-11-24T11:30:00.000Z', live: true,
   todos: { done: 1, total: 3, current: '补测试' } }
 type Task = typeof TASK

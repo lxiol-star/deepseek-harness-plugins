@@ -7132,13 +7132,21 @@ window.__ModuleLoader__.load({
 		const DOCK_TASKS = 12;
 		/** The storage key and value that remember a collapsed dock across Sessions and reloads. */
 		const COLLAPSED = "dsh-superagent.dock.collapsed";
-		/** The storage key that remembers the dock's folded groups across Sessions and reloads, as a JSON list of their names. */
+		/** The storage key and value that remember the folded `other` group across Sessions and reloads. */
 		const FOLDED = "dsh-superagent.dock.folded";
 		/**
 		* The one group of the dock's list that is not a bucket: the tickets waiting for a worker slot and those waiting for a Trigger,
 		* which need nobody now and are the many. The dock lists them together, folded until the operator opens them.
 		*/
 		const OTHER = "other";
+		/** The buckets the dock heads by their own name; every other ticket, the queue and the idle ones, is one of the others. */
+		const NAMED = [
+			"failed",
+			"answer",
+			"review",
+			"running"
+		];
+		const groupOf = (task) => NAMED.includes(task.bucket) ? task.bucket : OTHER;
 		/** The words that name a group. */
 		const groupKey = (group) => group === "other" ? "dock.other" : `bucket.${group}`;
 		/** How often the dock reads the task list; a hidden page polls six times more slowly. */
@@ -7156,15 +7164,15 @@ window.__ModuleLoader__.load({
 			}
 		}
 		/**
-		* The groups the operator folded, as they last left them. A storage that cannot be read, or one that holds no list yet, folds
-		* `other` alone: it is the group that needs nobody, and the one there are the most of.
+		* Whether the `other` group is folded, as the operator last left it. Only that group is remembered: the others wait for a person
+		* or run now, and one of them that stayed folded could hide, from every later Session, a ticket that came after the fold. Nothing
+		* stored, or a storage that cannot be read, folds it: it is the group that needs nobody, and the one there are the most of.
 		*/
 		function readFolded(storage = globalThis.localStorage) {
 			try {
-				const value = JSON.parse(storage?.getItem(FOLDED) ?? "null");
-				return Array.isArray(value) ? value.filter((group) => typeof group === "string") : [OTHER];
+				return storage?.getItem(FOLDED) !== "0";
 			} catch {
-				return [OTHER];
+				return true;
 			}
 		}
 		/**
@@ -7176,7 +7184,7 @@ window.__ModuleLoader__.load({
 		function dockGroups(tasks, folded = [], budget = DOCK_TASKS) {
 			const split = /* @__PURE__ */ new Map();
 			for (const task of tasks) {
-				const group = task.bucket === "queued" || task.bucket === "idle" ? OTHER : task.bucket;
+				const group = groupOf(task);
 				const members = split.get(group);
 				if (members) members.push(task);
 				else split.set(group, [task]);
@@ -7244,7 +7252,7 @@ window.__ModuleLoader__.load({
 			const composerNow = (useInput ?? NO_INPUT_HOOK)((state) => state) ?? input;
 			const { data, error } = usePoll(() => caller(() => messages(copy.current))("GET tasks"), [], intervalMs);
 			const [collapsed, setCollapsed] = (0, react.useState)(() => readCollapsed());
-			const [folded, setFolded] = (0, react.useState)(() => readFolded());
+			const [folded, setFolded] = (0, react.useState)(() => readFolded() ? [OTHER] : []);
 			const [selected, setSelected] = (0, react.useState)();
 			const [question, setQuestion] = (0, react.useState)("");
 			const [notice, setNotice] = (0, react.useState)();
@@ -7270,8 +7278,9 @@ window.__ModuleLoader__.load({
 			const fold = (group) => {
 				const next = folded.includes(group) ? folded.filter((name) => name !== group) : [...folded, group];
 				setFolded(next);
+				if (group !== "other") return;
 				try {
-					globalThis.localStorage?.setItem(FOLDED, JSON.stringify(next));
+					globalThis.localStorage?.setItem(FOLDED, next.includes("other") ? "1" : "0");
 				} catch {}
 			};
 			const groups = dockGroups(shown.tasks, folded);

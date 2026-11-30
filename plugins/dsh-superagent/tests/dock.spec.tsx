@@ -108,9 +108,9 @@ it('lists the main Session\'s open tickets by group, each headed by its name and
   expect(all('.dt-dock-check')).toHaveLength(3)
 })
 
-it('folds the others until the operator opens them, remembers every group they folded, and folds any group on request', async () => {
+it('folds the others until the operator opens them and remembers that, while a group of theirs folded on request is open again on the next mount', async () => {
   // Nothing stored yet: the others alone are folded.
-  expect(readFolded()).toEqual(['other'])
+  expect(readFolded()).toBe(true)
   server.tasks = snapshot([failed('f'), answer('q'), review('r'), running('a'), queued('c'), idle('i')])
   await mount()
   expect(headers().map(header => [header.textContent, header.getAttribute('aria-expanded'), header.title]))
@@ -119,31 +119,36 @@ it('folds the others until the operator opens them, remembers every group they f
   // A folded group lists none of its tickets and takes nothing from the cards the others may list.
   expect(cards().map(card => card.dataset.bucket)).toEqual(['failed', 'answer', 'review', 'running'])
   await click('其他 (2)')
-  expect(stored.get('dsh-superagent.dock.folded')).toBe('[]')
+  expect(stored.get('dsh-superagent.dock.folded')).toBe('0')
+  expect(readFolded()).toBe(false)
   // The queue comes before the idle tickets, as the host ranks them.
   expect(cards().map(card => card.dataset.bucket)).toEqual(['failed', 'answer', 'review', 'running', 'queued', 'idle'])
-  // A group the operator chooses to fold folds too, and the choice is written down.
+  // A group the operator chooses to fold folds too, for this mount only: nothing of theirs is written down, so a ticket that
+  // comes later is never hidden by an old choice.
   await click('待你审阅 (1)')
-  expect(stored.get('dsh-superagent.dock.folded')).toBe('["review"]')
   expect(headers()[2]!.title).toBe('展开「待你审阅」')
   expect(cards().map(card => card.dataset.bucket)).toEqual(['failed', 'answer', 'running', 'queued', 'idle'])
   // A ticket ticked before its group was folded stays the one the question is about.
   await click(all('.dt-dock-check')[0]!)
   await click('需处理 (1)')
   expect(document.querySelector('.dt-dock-target')?.textContent).toBe('就「任务 f」提问')
-  expect(stored.get('dsh-superagent.dock.folded')).toBe('["review","failed"]')
+  expect(stored.get('dsh-superagent.dock.folded')).toBe('0')
   await mount()
-  // A new mount, as a reload or another opening of the Session makes, finds the groups as the operator left them.
-  expect(headers().map(header => header.getAttribute('aria-expanded'))).toEqual(['false', 'true', 'false', 'true', 'true'])
-  await click('待你审阅 (1)')
-  expect(stored.get('dsh-superagent.dock.folded')).toBe('["failed"]')
-  // A stored value that is not a list, or a list of something else, folds the others alone rather than everything or nothing.
-  stored.set('dsh-superagent.dock.folded', '{not json')
-  expect(readFolded()).toEqual(['other'])
-  stored.set('dsh-superagent.dock.folded', '"review"')
-  expect(readFolded()).toEqual(['other'])
-  stored.set('dsh-superagent.dock.folded', '["review", 7]')
-  expect(readFolded()).toEqual(['review'])
+  // A new mount, as a reload or another opening of the Session makes, finds the others as the operator left them, and every
+  // group of theirs open.
+  expect(headers().map(header => header.getAttribute('aria-expanded'))).toEqual(['true', 'true', 'true', 'true', 'true'])
+  await click('其他 (2)')
+  expect(stored.get('dsh-superagent.dock.folded')).toBe('1')
+  await mount()
+  expect(headers().map(header => header.getAttribute('aria-expanded'))).toEqual(['true', 'true', 'true', 'true', 'false'])
+  expect(cards().map(card => card.dataset.bucket)).toEqual(['failed', 'answer', 'review', 'running'])
+  // Anything but the operator's own opening folds the others: a value that is not a flag, or a storage that cannot be read.
+  stored.set('dsh-superagent.dock.folded', '["review"]')
+  expect(readFolded()).toBe(true)
+  stored.delete('dsh-superagent.dock.folded')
+  expect(readFolded()).toBe(true)
+  expect(readFolded({ getItem: () => { throw new Error('denied') } })).toBe(true)
+  expect(readFolded({ getItem: () => '0' })).toBe(false)
 })
 
 it('shares its cards among the open groups from the first on, and counts every group whole', () => {
@@ -160,6 +165,9 @@ it('shares its cards among the open groups from the first on, and counts every g
   expect(dockGroups(tasks).map(group => group.folded)).toEqual([false, false, false])
   // A group with no ticket has no header.
   expect(dockGroups([review('b')]).map(group => group.group)).toEqual(['review'])
+  // A ticket whose bucket this build has no header for is one of the others, not a header of a name nobody gave it.
+  const stray = task('s', { bucket: 'paused' as TaskView['bucket'] }), nameless = { ...task('n'), bucket: undefined } as unknown as TaskView
+  expect(dockGroups([review('b'), stray, nameless]).map(group => [group.group, group.tasks.map(task => task.id)])).toEqual([['review', ['b']], ['other', ['s', 'n']]])
 })
 
 it('offers a ticket left for review its report to read first, and nothing to accept or close it with', async () => {
