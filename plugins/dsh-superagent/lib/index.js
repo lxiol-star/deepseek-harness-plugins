@@ -2212,6 +2212,45 @@ const SourceInstanceSchema = z.object({
 	enabled: z.boolean().default(true),
 	config: z.record(z.string(), z.unknown()).default({})
 }).strict();
+/** The numeric settings a stored value may hold, with the range this version accepts, so an old value can be repaired. */
+const CLAMPED = [{
+	path: ["eval", "timeoutSeconds"],
+	...LIMITS.evalTimeoutSeconds
+}, {
+	path: ["executor", "maxWorkers"],
+	...LIMITS.maxWorkers
+}];
+/**
+* Parse stored settings, repairing a number a previous version let out of range instead of refusing to start: an operator who
+* once set 30 workers keeps their plugin, at the largest worker count this version allows, rather than losing the whole feature.
+* @param value - the stored settings, unvalidated.
+* @returns the settings this version runs on.
+*/
+function parseSettings(value) {
+	const parsed = SettingsSchema.safeParse(value);
+	if (parsed.success) return parsed.data;
+	return SettingsSchema.parse(clampSettings(value));
+}
+/** Copy `value`, pulling every number named in {@link CLAMPED} inside its range. */
+function clampSettings(value) {
+	if (typeof value !== "object" || value === null) return value;
+	const copy = JSON.parse(JSON.stringify(value));
+	for (const { path: where, min, max } of CLAMPED) {
+		let holder = copy;
+		for (const step of where.slice(0, -1)) {
+			const next = holder[step];
+			if (typeof next !== "object" || next === null) {
+				holder = {};
+				break;
+			}
+			holder = next;
+		}
+		const last = where.at(-1);
+		const number = holder[last];
+		if (typeof number === "number" && Number.isFinite(number)) holder[last] = Math.min(max, Math.max(min, Math.round(number)));
+	}
+	return copy;
+}
 const SettingsSchema = z.object({
 	paused: z.boolean().default(false),
 	sources: z.record(z.string().regex(/^[a-z][a-z0-9-]*$/), SourceInstanceSchema).default({}),
@@ -7179,7 +7218,7 @@ var Store = class {
 	settingsVersions = new Versions(this, KV.settings.revision, KV.settings.version);
 	/** Current validated settings. */
 	settings() {
-		return SettingsSchema.parse(this.settingsVersions.current()?.settings ?? {});
+		return parseSettings(this.settingsVersions.current()?.settings ?? {});
 	}
 	/** Revision of one settings block; each configuration page saves against its own block for optimistic concurrency. */
 	blockRevision(block) {

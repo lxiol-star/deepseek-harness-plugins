@@ -1887,9 +1887,9 @@ it('reports the child Sessions the main Session started itself, and only those',
   await (controller.create as (options: { sessionId: string }) => Promise<void>)({ sessionId: 'kid-of-worker' })
   await stamp('kid-of-worker', { parentSession: 'child-a', title: '孙辈' })
   // A child carries what the canvas classifies on: the tool it runs now, and whether it waits on a person.
-  const childAgent = agents.get('child-a') as { session: unknown }
-  ;(runtime as unknown as { ctx: Context }).ctx.emit('session/event', childAgent.session, { type: 'tool/call', data: { name: 'bash' },
-    time: 1_700_000_000_000 })
+  // The Host hands the plugin the Session object; only its id is read, and the fake agent stands in for the rest.
+  ;(runtime as unknown as { ctx: Context }).ctx.emit('session/event', { id: 'child-a' } as never,
+    { type: 'tool/call', data: { name: 'bash' }, time: 1_700_000_000_000 } as never)
   expect(runtime.sessions.children()).toEqual([
     { id: 'child-a', parentId: runtime.masterId, title: '读者', origin: 'subagent', live: true,
       tool: { name: 'bash', since: new Date(1_700_000_000_000).toISOString() } },

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { parseSettings } from '../src/policy.ts'
+import { LIMITS } from '../src/limits.ts'
 import { SettingsSchema, assessmentOutcome, policyEffects, settingsPolicy, policyVersion, allowedSender, anyoneAllowed, type Settings } from '../src/policy.ts'
 import type { MandateBasis } from '../src/core/index.ts'
 import { migrateSettings } from '../src/app/migration.ts'
@@ -29,7 +31,18 @@ const github = (login: string, addressed?: 'mention'): Trigger => ({ id: 'g', so
 const ticket = { id: 'ticket', ended: { at: '', by: 'executor', reason: 'closed', outcome: 'closed' } } as Ticket
 
 describe('source scope', () => {
-  it('listens to configured chats, reads every message only where configured, and follows the direct-message switch', () => {
+  it('repairs a stored number a previous version let out of range, instead of refusing to start', () => {
+  // The plugin would otherwise fail to activate at all, which is how a saved 30 workers bricked the row.
+  const stored = { executor: { maxWorkers: 30 }, eval: { timeoutSeconds: 100000 } }
+  expect(SettingsSchema.safeParse(stored).success).toBe(false)
+  const repaired = parseSettings(stored)
+  expect(repaired.executor.maxWorkers).toBe(LIMITS.maxWorkers.max)
+  expect(repaired.eval.timeoutSeconds).toBe(LIMITS.evalTimeoutSeconds.max)
+  // A value already inside the range is left exactly as it was.
+  expect(parseSettings({ executor: { maxWorkers: 5 } }).executor.maxWorkers).toBe(5)
+})
+
+it('listens to configured chats, reads every message only where configured, and follows the direct-message switch', () => {
     expect(sources.scope(feishu())).toEqual({ listened: true, observed: false, row: CHAT })
     expect(sources.scope(feishu({ meta: { chatId: OBSERVED, direct: false, mentioned: false } }))).toEqual({ listened: true, observed: true, row: OBSERVED })
     expect(sources.scope(feishu({ meta: { chatId: 'oc_other', direct: false, mentioned: true } }))).toEqual({ listened: false, reason: 'chat_not_allowed' })

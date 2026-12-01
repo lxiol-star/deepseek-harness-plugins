@@ -189,6 +189,19 @@ it('closes a database it cannot open as this version\'s, so a later attempt can 
     expect(close).toHaveBeenCalledOnce()
   } finally { close.mockRestore() }
 })
+it('reads a stored number a previous version allowed out of range as the largest this version accepts', () => {
+  const path = join(directory, 'orchestrator.sqlite')
+  const store = new Store(path)
+  // Written straight into the store, the way a version without this range would have left it: the save path validates, so the
+  // only way such a number gets in is an older build, and the read has to cope with what is already there.
+  store.set(KV.settings.revision, 1)
+  store.set(KV.settings.version(1), { revision: 1, source: 'panel', block: 'executor', policyVersion: 'v', policyChanged: false,
+    notified: [], savedAt: '2026-11-29T00:00:00.000Z', settings: { executor: { maxWorkers: 30 }, eval: { timeoutSeconds: 100000 } } })
+  expect(store.settings().executor.maxWorkers).toBe(16)
+  expect(store.settings().eval.timeoutSeconds).toBeLessThanOrEqual(900)
+  store.close()
+})
+
 it('keeps the settings as versions: the current settings are the snapshot of the current revision, kept nowhere else', () => {
   const store = new Store(join(directory, 'orchestrator.sqlite'))
   expect(store.settings()).toEqual(SettingsSchema.parse({}))

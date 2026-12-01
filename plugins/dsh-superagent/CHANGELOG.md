@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.27 — 2026-12-01
+
+插件整行**无法激活**（插件页显示「异常」、`/orchestrator/api/*` 全部 404）的根因与修复。
+
+- **根因**：持久化的设置里 `executor.maxWorkers = 30`，而本版本的上限是 16（`LIMITS.maxWorkers.max`，自 0.2.0 起未变）。旧版本迁移时把老值原样带了过来（`migrateSettings` 里 `...(old.maxWorkers ? { maxWorkers: old.maxWorkers } : {})`），于是**每次启动 `SettingsSchema.parse` 都抛 `Too big: expected number to be <=16`**，cordis 判该行未激活，整套路由与运行时都不挂载。诊断原文：`dsh-superagent (dsh-superagent): [{ code: "too_big", path: ["executor","maxWorkers"], maximum: 16 }]`。
+- **修复**：新增 `parseSettings()`（`src/policy.ts`）——先严格解析，失败则把越界数值**夹到本版本范围内**再解析；`store.settings()` 改走它。范围表 `CLAMPED` 覆盖 `eval.timeoutSeconds` 与 `executor.maxWorkers`。插件的其余行为不变：写入口仍严格校验，只有"读一个旧版本留下的值"会被修复。
+- **在真实库上验证**：把 `~/.dsh/state/superagent/orchestrator.sqlite` 复制一份，用本版本读，`executor.maxWorkers` 得 **16**（修复前抛 `Too big: expected number to be <=600`/`<=16`）。
+- 测试：`policy.spec` 与 `store.spec` 各加一条（越界值被夹到上限、范围内原值不变、直写 KV 模拟旧版本留下 30）。**变异验证**：把 `store.settings()` 改回严格 `parse`，store 用例必红并复现同一条 `Too big` 报错。
+
 ## 0.2.26 — 2026-11-30
 
 画布里的**子会话**按状态分类，并支持勾选与批量归档——这是 superagent 自己的画布，不是 dsh-session-board。

@@ -103,6 +103,39 @@ export const ExecutorConfigSchema = z.object({
   blockedCommands: z.array(CommandNameSchema).default([]),
 }).strict()
 export const SourceInstanceSchema = z.object({ enabled: z.boolean().default(true), config: z.record(z.string(), z.unknown()).default({}) }).strict()
+/** The numeric settings a stored value may hold, with the range this version accepts, so an old value can be repaired. */
+const CLAMPED: readonly { path: readonly string[]; min: number; max: number }[] = [
+  { path: ['eval', 'timeoutSeconds'], ...LIMITS.evalTimeoutSeconds },
+  { path: ['executor', 'maxWorkers'], ...LIMITS.maxWorkers },
+]
+/**
+ * Parse stored settings, repairing a number a previous version let out of range instead of refusing to start: an operator who
+ * once set 30 workers keeps their plugin, at the largest worker count this version allows, rather than losing the whole feature.
+ * @param value - the stored settings, unvalidated.
+ * @returns the settings this version runs on.
+ */
+export function parseSettings(value: unknown): Settings {
+  const parsed = SettingsSchema.safeParse(value)
+  if (parsed.success) return parsed.data
+  return SettingsSchema.parse(clampSettings(value))
+}
+/** Copy `value`, pulling every number named in {@link CLAMPED} inside its range. */
+function clampSettings(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return value
+  const copy = JSON.parse(JSON.stringify(value)) as Record<string, unknown>
+  for (const { path: where, min, max } of CLAMPED) {
+    let holder = copy
+    for (const step of where.slice(0, -1)) {
+      const next = holder[step]
+      if (typeof next !== 'object' || next === null) { holder = {} as Record<string, unknown>; break }
+      holder = next as Record<string, unknown>
+    }
+    const last = where.at(-1)!
+    const number = holder[last]
+    if (typeof number === 'number' && Number.isFinite(number)) holder[last] = Math.min(max, Math.max(min, Math.round(number)))
+  }
+  return copy
+}
 export const SettingsSchema = z.object({
   paused: z.boolean().default(false),
   sources: z.record(z.string().regex(/^[a-z][a-z0-9-]*$/), SourceInstanceSchema).default({}),
