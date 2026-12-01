@@ -43,6 +43,13 @@ window.__ModuleLoader__.load({
 
     /** Attribute carried by a hidden row or group section. */
     const ATTR = 'data-dsh-hide-empty'
+    /** Attribute on a Workspace row that is drawn without its folder level, and on the section that then drops its indent. */
+    const FLAT_ATTR = 'data-dsh-hide-empty-flat'
+    /**
+     * A Workspace some tool made only to give one Session a directory: dsh-superagent registers one per ticket under its own state
+     * directory, so the tree showed 58 folders each holding a single Session. Their rows read as sessions, without a folder.
+     */
+    const INTERNAL_WORKSPACE = /\/state\/superagent(?:\/|$)/u
     /** Attribute (and ::after content) carried by the list area when a view matches nothing. */
     const EMPTY_ATTR = 'data-dsh-hide-empty-hint'
     /** Attribute on the list area while the archive list replaces the native tree. */
@@ -591,6 +598,9 @@ window.__ModuleLoader__.load({
       style.setAttribute('data-dsh-hide-empty-style', '')
       style.textContent = [
         `[${ATTR}]{display:none !important}`,
+        `[${FLAT_ATTR}]{display:none !important}`,
+        // The Session rows of a flattened section sit where a folder header used to, so the indent goes with the header.
+        `section[${FLAT_ATTR}] > :not([${FLAT_ATTR}]){margin-inline-start:0 !important;padding-inline-start:0 !important}`,
         '.dsh-hew-modes{display:flex;flex:none;gap:2px;margin:8px 8px 4px;padding:3px;border-radius:8px;background:var(--dsw-alias-bg-layer-1, rgba(127,127,127,.10))}',
         '.dsh-hew-modes button{flex:1 1 0;min-width:0;border:0;background:transparent;color:var(--dsw-alias-label-secondary, inherit);font:inherit;font-size:12px;line-height:18px;padding:4px 6px;border-radius:6px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
         '.dsh-hew-modes button:hover{color:var(--dsw-alias-label-primary, inherit)}',
@@ -1036,11 +1046,21 @@ window.__ModuleLoader__.load({
             }
           }
 
+          // The workspaces view keeps every row, but a Workspace a tool made for one Session shows its Session, not a folder: the
+          // header goes and the section loses the indent, which reads as one flat list of sessions.
+          const internal = new Set((mode === 'workspaces' ? snapshot.items : []).flatMap(item => item !== undefined && item !== null
+            && typeof item.path === 'string' && INTERNAL_WORKSPACE.test(item.path) ? [String(item.workspaceId)] : []))
           for (const workspaceRow of document.querySelectorAll(`[data-row-key^="${ROW_PREFIX}"]`)) {
             const key = (workspaceRow.getAttribute('data-row-key') || '').slice(ROW_PREFIX.length)
             const target = sectionOf(workspaceRow)
             if (hiddenWorkspaces.has(key)) target.setAttribute(ATTR, '')
             else target.removeAttribute(ATTR)
+            // A collapsed section renders no Session row at all: dropping its header would hide the Sessions behind it too, so the
+            // folder stays until it is open.
+            const flat = internal.has(key) && workspaceRow.parentElement !== null
+              && workspaceRow.parentElement.querySelectorAll(`[data-row-key^="${SESSION_PREFIX}"]`).length > 0
+            if (flat) { workspaceRow.setAttribute(FLAT_ATTR, ''); target.setAttribute(FLAT_ATTR, '') }
+            else { workspaceRow.removeAttribute(FLAT_ATTR); target.removeAttribute(FLAT_ATTR) }
           }
           for (const sessionRow of document.querySelectorAll(`[data-row-key^="${SESSION_PREFIX}"]`)) {
             const id = (sessionRow.getAttribute('data-row-key') || '').slice(SESSION_PREFIX.length)

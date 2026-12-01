@@ -714,6 +714,32 @@ const wait = () => new Promise((resolve) => setTimeout(resolve, 5))
   world.window.close()
 }
 
+// A Workspace a tool made for one Session reads as that Session, not as a folder — but only once its Sessions are rendered.
+{
+  const world = boot({
+    mode: 'workspaces',
+    items: [
+      { workspaceId: 'ws-ticket', sessionIds: ['worker-1'], title: 'ticket-a', path: '/home/.dsh/state/superagent/ticket-a' },
+      { workspaceId: 'ws-project', sessionIds: ['s1'], title: 'project', path: '/tmp/project' },
+      { workspaceId: 'ws-collapsed', sessionIds: ['worker-2'], title: 'ticket-b', path: '/home/.dsh/state/superagent/ticket-b' },
+    ],
+    sessionsById: { 'worker-1': { id: 'worker-1', blank: false, updatedAt: Date.now() },
+      s1: { id: 's1', blank: false, updatedAt: Date.now() }, 'worker-2': { id: 'worker-2', blank: false, updatedAt: Date.now() } },
+    sections: [{ ws: 'ws-ticket', sessions: ['worker-1'] }, { ws: 'ws-project', sessions: ['s1'] },
+      { ws: 'ws-collapsed', sessions: [] }],
+  })
+  world.exported.apply(world.ctx)
+  await wait()
+  const flat = (id) => world.row(`workspace:${id}`).hasAttribute('data-dsh-hide-empty-flat')
+  check('a tool-made Workspace drops its folder level', flat('ws-ticket'))
+  check('its Session row stays', !world.sessionHidden('worker-1'))
+  check('a Workspace a person made keeps its folder', !flat('ws-project'))
+  // A collapsed section renders no Session row: dropping its header would hide the Sessions behind it too.
+  check('a collapsed tool-made Workspace keeps its folder reachable', !flat('ws-collapsed'))
+  world.dispose()
+  world.window.close()
+}
+
 if (failures > 0) {
   console.error(`\n${failures} check(s) failed`)
   process.exitCode = 1
