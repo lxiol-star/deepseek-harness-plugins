@@ -1,8 +1,8 @@
 # DeepSeek Harness Plugins
 
-面向 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的社区插件集合，由 [lxiol-star](https://github.com/lxiol-star) 维护。
+面向 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的社区插件集合，附带少量 [Kimi Code](https://www.kimi.com/code/docs/) 插件，由 [lxiol-star](https://github.com/lxiol-star) 维护。
 
-这是独立社区项目，与 DeepSeek 官方没有隶属关系。
+这是独立社区项目，与 DeepSeek、Moonshot 官方均无隶属关系。
 
 ## 插件目录
 
@@ -19,6 +19,14 @@
 | [dsh-workspace-autoregister](plugins/dsh-workspace-autoregister/) | 会话中新建的工作区目录自动加入工作区列表，并创建首个空会话，无需在侧栏手动添加 | 0.1.0，Host-only，Node 测试 + desktop profile Host 侧端到端收录验证通过；窗口渲染未做 DOM 核对 |
 
 每个插件放在 `plugins/<包名>/`，独立声明版本、入口、依赖与使用说明。后续可以继续在本仓库添加插件。
+
+## Kimi Code 插件
+
+面向 [Kimi Code](https://www.kimi.com/code/docs/) 的插件，与上面的 DSH 插件**互不依赖**，安装方式也不同（走 Kimi 的 `mcp.json` 或 `/plugins install`）。
+
+| 插件 | 功能 | 状态 |
+| --- | --- | --- |
+| [kimi-code-cross-session](plugins/kimi-code-cross-session/) | 跨会话沟通：零依赖 stdio MCP server，走 Kimi 本地 KAP REST API。`kimi_visit_list` 列会话、`kimi_visit_read` 读对方最近几轮对话、`kimi_visit_send` 发消息（默认 steer 插话 / 可排队，可阻塞等回复）、`kimi_visit_wait` 等对方回合结束、`kimi_visit_cancel` 取消 | 0.1.0，已在 Kimi Code Desktop 2.8.1 实测双向通信（A 侧 steer → B 侧回合内消费并回话 → A 收到）；MCP 进程为宿主级单例，发送方 id 需显式传 |
 
 ## 生成案例 / Showcase
 
@@ -56,6 +64,23 @@ github:lxiol-star/deepseek-harness-plugins#dsh-workspace-autoregister-v0.1.2&pat
 ```
 
 请先阅读各插件的兼容性和外部依赖说明。会话看板的 Wiki 集成依赖用户自行提供的本地 Wiki 脚本与模型配置；基础看板功能不需要模型密钥。
+
+### Kimi Code 插件
+
+Kimi Code 插件不是 `.tgz` 包，直接用仓库目录即可。两种方式（二选一）：
+
+```sh
+# 方式一：注册为 MCP server（推荐，幂等；会自动备份 mcp.json）
+git clone https://github.com/lxiol-star/deepseek-harness-plugins.git
+cd deepseek-harness-plugins/plugins/kimi-code-cross-session && ./scripts/install.sh
+```
+
+```text
+# 方式二：作为 Kimi Code 插件安装（TUI 里执行，走 kimi.plugin.json 的 mcpServers 声明）
+/plugins install /path/to/deepseek-harness-plugins/plugins/kimi-code-cross-session
+```
+
+前置条件：Kimi Code CLI ≥ 2.7 或 Desktop ≥ 1.4，且 Desktop 或 `kimi web` 正在运行。`mcp.json` 改动只对**之后新建**的会话生效。
 
 ## 开发与验证
 

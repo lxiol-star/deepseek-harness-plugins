@@ -1,0 +1,16 @@
+{
+  "name": "kimi-code-cross-session",
+  "version": "0.1.0",
+  "description": "让 Kimi Code 的 agent 能跨会话沟通：列出、读取、投递消息到其他会话并等待回复",
+  "interface": {
+    "displayName": "Kimi Code 跨会话沟通",
+    "shortDescription": "跨会话列表 / 读对话 / 发消息 / 等回复"
+  },
+  "mcpServers": {
+    "kimi-cross-session": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["./server.mjs"]
+    }
+  }
+}
