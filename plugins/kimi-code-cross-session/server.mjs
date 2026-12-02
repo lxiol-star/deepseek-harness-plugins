@@ -1,15 +1,17 @@
 #!/usr/bin/env node
-// Kimi Code 跨会话沟通 MCP server（stdio，零依赖）。
+// Kimi Code 插件：跨会话沟通 + 项目工作区创建。stdio MCP server，零依赖。
 // 通过 Kimi Code 本地 server 的 KAP REST API，让当前会话里的 agent 能列出、读取、
-// 投递消息到其他会话，并等待对方回合结束。连接发现遵循 GET /api/v1/kap.md 的指引。
+// 投递消息到其他会话并等待对方回合结束；也能新建同级目录的项目工作区并开会话。
+// 连接发现遵循 GET /api/v1/kap.md 的指引。
 
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
 const PROTOCOL_VERSION = '2024-11-05';
-const SERVER_INFO = { name: 'kimi-cross-session', version: '0.1.0' };
+const SERVER_INFO = { name: 'kimi-cross-session', version: '0.2.0' };
 const DEFAULT_TIMEOUT_MS = 10_000;
 // steer 对方正忙时服务端会挂到下一个步边界；这里只等 8 秒，超时视为「已入队、未确认」。
 const STEER_TIMEOUT_MS = 8_000;
@@ -100,14 +102,13 @@ class KapClient {
     }
   }
 
-  async request(method, path, body, { timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+  async request(method, path, body, { timeoutMs = DEFAULT_TIMEOUT_MS, noJson = false } = {}) {
+    const headers = { Authorization: `Bearer ${this.token}` };
+    if (!noJson) headers['Content-Type'] = 'application/json';
     const res = await fetch(`${this.origin}${path}`, {
       method,
-      headers: {
-        Authorization: `Bearer ${this.token}`,
-        'Content-Type': 'application/json',
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers,
+      body: body === undefined || body === null ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
     const text = await res.text();
@@ -171,6 +172,35 @@ class KapClient {
 
   cancel(id) {
     return this.request('POST', `/api/v1/sessions/${encodeURIComponent(id)}:cancel`, {});
+  }
+
+  listWorkspaces() {
+    return this.request('GET', '/api/v1/workspaces');
+  }
+
+  registerWorkspace(root, name, idempotencyKey) {
+    return this.request('POST', '/api/v1/workspaces', { root, name, idempotency_key: idempotencyKey });
+  }
+
+  trustWorkspace(workspaceId) {
+    // 该端点拒绝带 JSON content-type 的空 body，所以显式传 null 去掉 content-type。
+    return this.request('POST', `/api/v1/workspaces/${encodeURIComponent(workspaceId)}/trust`, null, {
+      noJson: true,
+    });
+  }
+
+  createSession({ workspaceId, title, agentConfig }) {
+    return this.request('POST', '/api/v1/sessions', {
+      title,
+      workspace_id: workspaceId,
+      agent_config: agentConfig,
+    });
+  }
+
+  updateProfile(sessionId, agentConfig) {
+    return this.request('POST', `/api/v1/sessions/${encodeURIComponent(sessionId)}/profile`, {
+      agent_config: agentConfig,
+    });
   }
 }
 
@@ -369,6 +399,106 @@ async function toolCancel(args) {
   };
 }
 
+// ─── 工作区创建 ──────────────────────────────────────────────────────────────
+
+function slugify(name) {
+  return name
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^\p{L}\p{N}._-]/gu, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '');
+}
+
+// 当前工作区 root 的推断顺序：
+//   1. 调用方显式传 cwd（最可靠：模型在自己会话里 pwd 得到的就是真实工作目录）
+//   2. env KIMI_CODE_WORKSPACE_ID → 查工作区表（不可靠：MCP 进程是宿主级单例，env 反映的是
+//      启动该进程的会话，不是当前调用者；跨会话时会算错「同级目录」）
+//   3. MCP 进程自己的 cwd（兜底）
+async function resolveCurrentRoot(client, explicitCwd) {
+  if (explicitCwd && explicitCwd.trim()) return resolve(explicitCwd.trim());
+  const wid = process.env.KIMI_CODE_WORKSPACE_ID;
+  if (wid) {
+    try {
+      const data = await client.listWorkspaces();
+      const list = data.items || data.workspaces || [];
+      const hit = list.find((w) => w.id === wid);
+      if (hit?.root) return hit.root;
+    } catch {
+      // fall through
+    }
+  }
+  return process.cwd();
+}
+
+function openInDesktop(root, newChat) {
+  const url = `kimi-code://open?root=${encodeURIComponent(root)}${newChat ? '&new=1' : ''}`;
+  const res = spawnSync('open', [url], { encoding: 'utf8', timeout: 5_000 });
+  return { url, ok: res.status === 0, stderr: (res.stderr || '').trim() };
+}
+
+async function toolWorkspaceCreate(args) {
+  const client = await getClient();
+  const name = slugify(args?.name || '');
+  if (!name) throw new Error('name 必填（新项目目录名，会成为工作区名）');
+  const task = (args?.initial_task || '').trim();
+  const mode = args?.mode === 'tower' || args?.mode === 'swarm' ? args.mode : null;
+  if (args?.mode && !mode) throw new Error('mode 只能是 tower / swarm 或不传');
+
+  const currentRoot = await resolveCurrentRoot(client, args?.cwd);
+  const parentDir = resolve(args?.parent_dir || dirname(currentRoot));
+  const root = join(parentDir, name);
+  const created = !existsSync(root);
+  if (created) {
+    mkdirSync(root, { recursive: true });
+    if (args?.git_init !== false) {
+      spawnSync('git', ['init', '-q'], { cwd: root, timeout: 10_000 });
+    }
+  } else if (!args?.reuse_existing) {
+    throw new Error(`目录已存在：${root}。确认要复用它请传 reuse_existing=true`);
+  }
+
+  // 注册工作区（幂等键按目录路径，重试不会产生重复条目）
+  const ws = await client.registerWorkspace(root, name, `kimi-cross-session:${root}`);
+  await client.trustWorkspace(ws.id).catch(() => null);
+
+  const agentConfig = { permission_mode: 'auto' };
+  if (mode === 'swarm') agentConfig.swarm_mode = true;
+  const sess = await client.createSession({
+    workspaceId: ws.id,
+    title: args?.session_title || name,
+    agentConfig,
+  });
+
+  // tower_mode 不允许在创建时开，只能在会话建好后用 profile 启用。
+  let profile = null;
+  if (mode === 'tower') {
+    const r = await client.updateProfile(sess.id, { tower_mode: true });
+    profile = r.agent ?? null;
+  }
+
+  let prompt = null;
+  if (task) {
+    prompt = await client.sendPrompt(sess.id, task);
+  }
+
+  const opened = args?.open !== false ? openInDesktop(root, false) : null;
+
+  return {
+    workspace: { id: ws.id, root, name: ws.name ?? name, kind: ws.kind, created_dir: created },
+    session: {
+      id: sess.id,
+      title: sess.title ?? name,
+      activity: sess.activity ?? 'idle',
+      tower_mode: profile ? !!profile.tower_mode : false,
+      swarm_mode: !!agentConfig.swarm_mode,
+    },
+    initial_task: prompt ? { prompt_id: prompt.prompt_id, status: prompt.status } : null,
+    desktop: opened,
+    next: '会话已就位。用 kimi_visit_read 读它的进度，用 kimi_visit_send 追加指令。',
+  };
+}
+
 // ─── MCP 工具定义 ────────────────────────────────────────────────────────────
 
 const SESSION_ID_DESC = '目标会话 id（形如 session_xxxxxxxx-…），用 kimi_visit_list 查';
@@ -441,6 +571,26 @@ const TOOLS = [
       required: ['session_id'],
     },
   },
+  {
+    name: 'kimi_workspace_create',
+    description:
+      '新建一个 Kimi Code 项目工作区并在其中创建带初始任务的会话：在当前工作区的**同级目录**（parent_dir）下建 `name` 子目录（默认 git init）→ 注册为 Kimi 工作区并信任 → 创建会话 → 可选开启 tower 或 swarm 模式 → 发送初始任务 → 在桌面版打开。目录已存在需显式 reuse_existing=true。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: '新项目目录名（也是工作区名与会话默认标题）。只允许字母数字 . _ -' },
+        initial_task: { type: 'string', description: '会话的第一条任务说明。不传则只建空会话' },
+        mode: { type: 'string', enum: ['tower', 'swarm'], description: '初始会话开启的模式：tower（塔台，走 profile 启用）或 swarm（蜂群，创建时启用）。不传则普通会话' },
+        cwd: { type: 'string', description: '调用方自己会话的当前工作目录（用 pwd 取）。「同级目录」= 它的父目录；不传会按 MCP 进程 env 推断，跨会话时可能算错' },
+        parent_dir: { type: 'string', description: '父目录，显式指定时优先于 cwd 推断' },
+        session_title: { type: 'string', description: '会话标题，默认等于 name' },
+        git_init: { type: 'boolean', description: '新目录是否 git init，默认 true' },
+        reuse_existing: { type: 'boolean', description: '目录已存在时是否复用（默认报错）' },
+        open: { type: 'boolean', description: '是否在桌面版打开该工作区，默认 true' },
+      },
+      required: ['name'],
+    },
+  },
 ];
 
 const TOOL_IMPLS = {
@@ -449,6 +599,7 @@ const TOOL_IMPLS = {
   kimi_visit_read: toolRead,
   kimi_visit_wait: toolWait,
   kimi_visit_cancel: toolCancel,
+  kimi_workspace_create: toolWorkspaceCreate,
 };
 
 // ─── stdio JSON-RPC ───────────────────────────────────────────────────────────

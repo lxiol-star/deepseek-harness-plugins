@@ -26,7 +26,7 @@
 
 | 插件 | 功能 | 状态 |
 | --- | --- | --- |
-| [kimi-code-cross-session](plugins/kimi-code-cross-session/) | 跨会话沟通：零依赖 stdio MCP server，走 Kimi 本地 KAP REST API。`kimi_visit_list` 列会话、`kimi_visit_read` 读对方最近几轮对话、`kimi_visit_send` 发消息（默认 steer 插话 / 可排队，可阻塞等回复）、`kimi_visit_wait` 等对方回合结束、`kimi_visit_cancel` 取消 | 0.1.0，已在 Kimi Code Desktop 2.8.1 实测双向通信（A 侧 steer → B 侧回合内消费并回话 → A 收到）；MCP 进程为宿主级单例，发送方 id 需显式传 |
+| [kimi-code-cross-session](plugins/kimi-code-cross-session/) | 跨会话沟通 + 一键新建项目工作区。零依赖 stdio MCP server，走 Kimi 本地 KAP REST API。`kimi_visit_*`：列会话 / 读对方对话 / 发消息（steer 插话或排队，可阻塞等回复）/ 等回合结束 / 取消；`kimi_workspace_create`：在同级目录建项目 → 注册工作区 → 开会话 → 可选 tower / swarm → 发初始任务 → 桌面版打开。主动触发：`/skill:kimi-new-project <名字> [tower\|swarm] [任务]` | 0.2.0，已在 Kimi Code Desktop 2.8.1 实测双向通信与 tower / swarm 工作区创建（`/skill` 触发真机验证）；MCP 进程为宿主级单例，发送方 id / cwd 需显式传 |
 
 ## 生成案例 / Showcase
 

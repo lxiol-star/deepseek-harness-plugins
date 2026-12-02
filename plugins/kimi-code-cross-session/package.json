@@ -1,7 +1,7 @@
 {
   "name": "kimi-code-cross-session",
-  "version": "0.1.0",
-  "description": "Cross-session communication for Kimi Code agents via a zero-dependency MCP server over the local KAP REST API",
+  "version": "0.2.0",
+  "description": "Cross-session communication + one-shot project workspace creation for Kimi Code agents via a zero-dependency MCP server over the local KAP REST API",
   "license": "Apache-2.0",
   "type": "module",
   "private": true,
@@ -14,6 +14,8 @@
   "files": [
     "server.mjs",
     "kimi.plugin.json",
+    "skills/",
+    "commands/",
     "scripts/",
     "README.md",
     "LICENSE",
