@@ -70,14 +70,21 @@ github:lxiol-star/deepseek-harness-plugins#dsh-workspace-autoregister-v0.1.2&pat
 Kimi Code 插件不是 `.tgz` 包，直接用仓库目录即可。两种方式（二选一）：
 
 ```sh
-# 方式一：注册为 MCP server（推荐，幂等；会自动备份 mcp.json）
+# 方式一：注册为 MCP server + 安装 skill（推荐，幂等；会自动备份 mcp.json）
 git clone https://github.com/lxiol-star/deepseek-harness-plugins.git
 cd deepseek-harness-plugins/plugins/kimi-code-cross-session && ./scripts/install.sh
 ```
 
 ```text
-# 方式二：作为 Kimi Code 插件安装（TUI 里执行，走 kimi.plugin.json 的 mcpServers 声明）
+# 方式二：作为 Kimi Code 插件安装（TUI 里执行，走 kimi.plugin.json 的 mcpServers / skills / commands 声明）
 /plugins install /path/to/deepseek-harness-plugins/plugins/kimi-code-cross-session
+```
+
+装好后新开会话即可主动触发：
+
+```text
+/skill:kimi-new-project <项目名> [tower|swarm] [初始任务…]      # 方式一、二都可用
+/kimi-code-cross-session:new-project <项目名> [tower|swarm] [任务…]  # 仅方式二
 ```
 
 前置条件：Kimi Code CLI ≥ 2.7 或 Desktop ≥ 1.4，且 Desktop 或 `kimi web` 正在运行。`mcp.json` 改动只对**之后新建**的会话生效。
