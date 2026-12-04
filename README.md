@@ -28,6 +28,14 @@
 | --- | --- | --- |
 | [kimi-code-cross-session](plugins/kimi-code-cross-session/) | 跨会话沟通 + 一键新建项目工作区。零依赖 stdio MCP server，走 Kimi 本地 KAP REST API。`kimi_visit_*`：列会话 / 读对方对话 / 发消息（steer 插话或排队，可阻塞等回复）/ 等回合结束 / 取消；`kimi_workspace_create`：在同级目录建项目 → 注册工作区 → 开会话 → 可选 tower / swarm → 发初始任务 → 桌面版打开。主动触发：`/skill:kimi-new-project <名字> [tower\|swarm] [任务]` | 0.2.0，已在 Kimi Code Desktop 2.8.1 实测双向通信与 tower / swarm 工作区创建（`/skill` 触发真机验证）；MCP 进程为宿主级单例，发送方 id / cwd 需显式传 |
 
+## 跨平台 Skill
+
+面向多个 agent 工具的通用 skill（放在 `skills/<名字>/`），不绑定某一个宿主。
+
+| Skill | 功能 | 状态 |
+| --- | --- | --- |
+| [session-sync](skills/session-sync/) | 把会话实时同步到 Notion `wiki-sessions`，作为跨设备、跨 agent 的共享上下文库。每个会话一个活文档：会话开始自动建页，每轮对话结束自动回传，带设备信息、agent 工具、会话 id；**tower / swarm / 子 agent 的谱系**一并记录（主会话页有「子 agent」表格：id / 名字 / 角色 / 触发时间 / 回合数 / 任务）。`list`（本机注册表，瞬时）/ `list --remote`（看别的设备）/ `show` / `search`（精确子串，3 秒）/ 跨设备续接 | 0.1.0，Kimi Code 全自动（6 条 hooks）；DSH / pi / ZCode 的读取与续接命令通用，自动回传待接入。已在真实 tower 会话（108 回合 / 29 个子 agent）验证；凭据扫描命中即拒绝上传 |
+
 ## 生成案例 / Showcase
 
 | 案例 | 内容 | 说明 |
