@@ -254,13 +254,356 @@ class KimiReader:
         return {"title": s.get("title") or "", "cwd": s.get("workspace_root") or s.get("cwd") or ""}
 
 
-READERS = {"kimi-code": KimiReader}
+class PiReader:
+    """pi: sessions are JSONL trees under ~/.pi/agent/sessions/<cwd-slug>/<ts>_<id>.jsonl.
+    Entries link through parentId, so the live conversation is the path root → current leaf;
+    entries on abandoned branches are not part of it."""
+
+    def __init__(self, home):
+        self.home = pathlib.Path(home)
+        self._cache = {}
+
+    def _find(self, session_id):
+        if session_id in self._cache:
+            return self._cache[session_id]
+        hits = list((self.home / "sessions").glob("*/%s.jsonl" % session_id))
+        hits += [p for p in (self.home / "sessions").glob("*/*.jsonl") if p.stem.endswith(session_id)]
+        if not hits:
+            raise SyncError("no pi session file for %s under %s" % (session_id, self.home))
+        self._cache[session_id] = hits[0]
+        return hits[0]
+
+    def _entries(self, session_id):
+        path = self._find(session_id)
+        out = []
+        with path.open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    out.append(json.loads(line))
+                except Exception:
+                    continue
+        return out
+
+    @staticmethod
+    def _text(content):
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+        return ""
+
+    def _branch(self, entries):
+        """Entries on the root → leaf path, in order (skips tool-call parts of the id chain)."""
+        by_id = {e.get("id"): e for e in entries if e.get("id")}
+        leaf = None
+        for e in reversed(entries):
+            if e.get("id") in by_id and not any(p.get("parentId") == e.get("id") for p in by_id.values()):
+                leaf = e.get("id")
+                break
+        chain, guard = [], 0
+        while leaf and leaf in by_id and guard < 200000:
+            chain.append(by_id[leaf])
+            leaf = by_id[leaf].get("parentId")
+            guard += 1
+        chain.reverse()
+        return chain
+
+    def read(self, session_id, before_ordinal=None, page_size=50, agent_id="main"):
+        entries = self._branch(self._entries(session_id))
+        turns, cur = [], None
+        for e in entries:
+            if e.get("type") != "message":
+                continue
+            m = e.get("message") or {}
+            role = m.get("role")
+            ts = e.get("timestamp")
+            if role == "user":
+                cur = {"ordinal": len(turns), "status": "ended", "started_at": ts, "items": []}
+                turns.append(cur)
+                cur["items"].append({"role": "user", "text": self._text(m.get("content"))})
+            elif role == "assistant" and cur is not None:
+                text = self._text(m.get("content"))
+                item = {"role": "assistant", "text": text}
+                cur["items"].append(item)
+                for b in m.get("content") or []:
+                    if isinstance(b, dict) and b.get("type") == "toolCall":
+                        cur["items"].append({"role": "tool", "name": b.get("name"),
+                                             "input": json.dumps(b.get("arguments") or {}, ensure_ascii=False), "output": "", "is_error": False})
+            elif role == "toolResult" and cur is not None:
+                out = m.get("content")
+                out = out if isinstance(out, str) else self._text(out)
+                # Attach the result to the most recent matching call so the page shows "call → result".
+                target = None
+                for it in reversed(cur["items"]):
+                    if it["role"] == "tool" and not it.get("output") and it.get("_pending") is not False:
+                        target = it
+                        break
+                if target is not None:
+                    target["output"] = out
+                    target["is_error"] = bool(m.get("isError"))
+                    target["_pending"] = False
+            elif role == "bashExecution" and cur is not None:
+                cmd = m.get("command") or ""
+                cur["items"].append({"role": "tool", "name": "bash", "input": cmd, "output": m.get("output") or "",
+                                     "is_error": m.get("exitCode") not in (0, None)})
+        return turns, False
+
+    def session_meta(self, session_id):
+        meta = {"title": "", "cwd": ""}
+        try:
+            for e in self._entries(session_id):
+                if e.get("type") == "session":
+                    meta["cwd"] = e.get("cwd") or ""
+                if e.get("type") in ("session_info", "custom") and not meta["title"]:
+                    n = (e.get("name") or e.get("title") or (e.get("data") or {}).get("name") or (e.get("data") or {}).get("title"))
+                    if n:
+                        meta["title"] = n
+            if not meta["title"]:
+                # No explicit name on file: fall back to the first user message.
+                turns, _more = self.read(session_id)
+                for t in turns:
+                    for it in t["items"]:
+                        if it["role"] == "user" and it.get("text", "").strip():
+                            meta["title"] = it["text"].strip().split("\n")[0][:80]
+                            break
+                    if meta["title"]:
+                        break
+        except Exception:
+            pass
+        return meta
+
+
+def _ms_iso(ms):
+    """ZCode stores epoch milliseconds; the unified turn shape uses ISO-8601."""
+    try:
+        return datetime.datetime.fromtimestamp(int(ms) / 1000, datetime.timezone.utc).isoformat().replace("+00:00", "Z")
+    except Exception:
+        return None
+
+
+class ZcodeReader:
+    """ZCode: lineage, title, cwd and user inputs live in ~/.zcode/cli/db/db.sqlite;
+    assistant replies live in ~/.zcode/cli/rollout/model-io-sess_<id>.jsonl. The rollout file is a
+    full request dump (every line repeats the whole history; one file reached 1.8 GB), so it is
+    streamed and only `turnId` + `response` are kept."""
+
+    def __init__(self, home):
+        self.home = pathlib.Path(home)
+        self.db = self.home / "cli" / "db" / "db.sqlite"
+        self.rollout = self.home / "cli" / "rollout"
+
+    def _q(self, sql, params=()):
+        import sqlite3
+        con = sqlite3.connect("file:%s?mode=ro" % self.db, uri=True, timeout=5)
+        try:
+            cur = con.execute(sql, params)
+            cols = [d[0] for d in cur.description] if cur.description else []
+            return [dict(zip(cols, r)) for r in cur.fetchall()]
+        finally:
+            con.close()
+
+    def _rollout_file(self, session_id):
+        cands = sorted(self.rollout.glob("model-io-%s.jsonl" % session_id))
+        if cands:
+            return cands[0]
+        return None
+
+    def _replies(self, session_id):
+        """turnId → ordered assistant text and tool calls.
+
+        One user turn produces MANY model requests (each tool call is a round trip), and each
+        response carries only a fragment: a title tweak, one paragraph, a tool call. The turn's
+        real reply is all of its text fragments in order — the last response alone is usually
+        just a tool call with no text at all.
+
+        A rollout line is laid out as `completedAt … "request":{…huge…} "response":{…} turnId …`:
+        the request (the whole conversation so far) dwarfs everything else, so each line is cut
+        down to its tail before parsing instead of being decoded in full."""
+        path = self._rollout_file(session_id)
+        out = {}
+        if not path:
+            return out, {}
+        with path.open("rb") as f:
+            for raw in f:
+                cut = raw.rfind(b'"response":')
+                if cut < 0:
+                    continue
+                # The tail is `"response":{…},"sessionId":…,"turnId":…,"type":"model_io"}` — it
+                # already ends with the object's own closing brace, so only the opening `{` is added.
+                tail = raw[cut:].rstrip(b"\r\n")
+                try:
+                    j = json.loads(b"{" + tail)
+                except ValueError:
+                    continue
+                r = j.get("response") or {}
+                tid = j.get("turnId")
+                if not tid or not isinstance(r, dict):
+                    continue
+                item = out.setdefault(tid, {"texts": [], "tools": []})
+                text = (r.get("text") or "").strip()
+                if text:
+                    item["texts"].append(text)
+                for c in r.get("toolCalls") or []:
+                    item["tools"].append({"name": c.get("toolName") or c.get("name"),
+                                          "input": json.dumps(c.get("args") or c.get("input") or {}, ensure_ascii=False)})
+        for item in out.values():
+            item["text"] = "\n\n".join(item.pop("texts"))
+        return out, self._user_prompts(path)
+
+    def _user_prompts(self, path):
+        """turnId → the user text that started the turn.
+
+        ZCode logs messages at `request.messages` — a sibling of `body`, whose own `messages`
+        array is empty. The last user entry of a request is what triggered that model call,
+        minus the `<system-reminder>` blocks the harness injects as separate user messages."""
+        out = {}
+        if not path:
+            return out
+        with path.open("rb") as f:
+            for raw in f:
+                cut = raw.find(b'"messages":[')
+                if cut < 0:
+                    continue
+                try:
+                    j = json.loads(raw)
+                except ValueError:
+                    continue
+                tid = j.get("turnId") or ""
+                msgs = (j.get("request") or {}).get("messages") or []
+                text = ""
+                for m in reversed(msgs):
+                    if m.get("role") != "user":
+                        continue
+                    c = m.get("content")
+                    body = c if isinstance(c, str) else "\n".join(b.get("text", "") for b in (c or []) if isinstance(b, dict))
+                    body = re.sub(r"<system-reminder>.*?</system-reminder>", "", body, flags=re.S).strip()
+                    if body:
+                        text = body
+                        break
+                if tid and text and tid not in out:
+                    out[tid] = text
+        return out
+
+    def read(self, session_id, before_ordinal=None, page_size=50, agent_id="main"):
+        """Turns are built from `turn_usage` (the per-turn skeleton), with the user prompt and
+        the reply read from the rollout log. `session_input` is only a fallback for the prompt:
+        the interactive TUI writes it, but a one-shot `-p` run leaves it empty."""
+        usage = self._q(
+            "SELECT turn_id, user_message_id, status, started_at FROM turn_usage WHERE session_id=? ORDER BY started_at",
+            (session_id,))
+        if not usage:
+            return [], False
+        replies, prompts = self._replies(session_id)
+        inputs = self._q(
+            "SELECT id, payload, promoted_message_id FROM session_input WHERE session_id=? AND status IN (\'promoted\',\'admitted\') ORDER BY COALESCE(promoted_sequence, admitted_sequence)",
+            (session_id,))
+        queue_prompts = {}
+        try:
+            for row in inputs:
+                text = json.loads(row["payload"]).get("text", "")
+                key = row.get("promoted_message_id") or row["id"]
+                queue_prompts[key] = text
+        except Exception:
+            queue_prompts = {}
+        turns = []
+        for i, u in enumerate(usage):
+            tid = u.get("turn_id")
+            reply = replies.get(tid) or {}
+            text = prompts.get(tid) or queue_prompts.get(u.get("user_message_id")) or ""
+            if not text:
+                # Nothing names this turn's prompt; skip rather than publish a reply without its question.
+                continue
+            items = [{"role": "user", "text": text}]
+            for t in reply.get("tools") or []:
+                items.append({"role": "tool", "name": t["name"], "input": t["input"], "output": "", "is_error": False})
+            if reply.get("text"):
+                items.append({"role": "assistant", "text": reply["text"]})
+            turns.append({"ordinal": len(turns), "status": {"completed": "ended", "running": "running"}.get(u.get("status"), "ended"),
+                          "started_at": _ms_iso(u.get("started_at")), "items": items})
+        return turns, False
+
+    def session_meta(self, session_id):
+        rows = self._q("SELECT title, directory, parent_id, time_created, time_updated FROM session WHERE id=?", (session_id,))
+        if not rows:
+            return {"title": "", "cwd": ""}
+        r = rows[0]
+        return {"title": r.get("title") or "", "cwd": r.get("directory") or "", "parent_id": r.get("parent_id"),
+                "time_updated": r.get("time_updated")}
+
+    def children(self, session_id):
+        return self._q("SELECT id, title, time_created FROM session WHERE parent_id=? ORDER BY time_created", (session_id,))
+
+
+class StdinReader:
+    """For hosts whose transcript is only reachable from inside the host process (DSH). The
+    host adapter renders turns into the unified shape and pipes them in; `push` stores them
+    under ~/.session-sync/inbox/<tool>__<session>.json for sync.py to pick up."""
+
+    def __init__(self, home):
+        self.inbox = STATE_DIR / "inbox"
+
+    def _load(self, session_id, tool):
+        p = self.inbox / ("%s__%s.json" % (tool, session_id))
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+
+    def read(self, session_id, before_ordinal=None, page_size=50, agent_id="main"):
+        data = self._load(session_id, self.tool)
+        turns = data.get("turns") or []
+        return [dict(t) for t in turns], False
+
+    def session_meta(self, session_id):
+        data = self._load(session_id, self.tool)
+        return {"title": data.get("title") or "", "cwd": data.get("cwd") or ""}
+
+
+READERS = {
+    "kimi-code": lambda: KimiReader(os.environ.get("KIMI_CODE_HOME", str(pathlib.Path.home() / ".kimi-code"))),
+    "pi": lambda: PiReader(os.environ.get("PI_HOME", str(pathlib.Path.home() / ".pi" / "agent"))),
+    # ZCode's Stop hook runs before the turn is persisted, so it pushes the turn itself; the
+    # inbox therefore leads, and the sqlite+rollout reader covers manual syncs of old sessions.
+    "zcode": lambda: _PreferInbox(ZcodeReader(os.environ.get("ZCODE_HOME", str(pathlib.Path.home() / ".zcode"))), "zcode"),
+    # dsh is fed by the host plugin through `push --stdin`; the reader only reads the local inbox.
+    "dsh": lambda: _tag(StdinReader(None), "dsh"),
+}
+
+
+class _PreferInbox:
+    """Reads from the adapter inbox when it has turns, else falls back to the host reader."""
+
+    def __init__(self, fallback, tool):
+        self._fallback = fallback
+        self._inbox = _tag(StdinReader(None), tool)
+
+    def read(self, session_id, **kw):
+        turns, more = self._inbox.read(session_id, **kw)
+        if turns:
+            return turns, more
+        return self._fallback.read(session_id, **kw)
+
+    def session_meta(self, session_id):
+        meta = self._inbox.session_meta(session_id)
+        if meta.get("title"):
+            return meta
+        merged = dict(self._fallback.session_meta(session_id))
+        merged.update({k: v for k, v in meta.items() if v})
+        return merged
+
+    def __getattr__(self, name):
+        return getattr(self._fallback, name)
+
+
+def _tag(rd, tool):
+    rd.tool = tool
+    return rd
 
 
 def reader_for(tool):
     if tool not in READERS:
         raise SyncError("no transcript reader for tool %r yet (have: %s)" % (tool, ", ".join(READERS)))
-    return READERS[tool](os.environ.get("KIMI_CODE_HOME", str(pathlib.Path.home() / ".kimi-code")))
+    return READERS[tool]()
 
 
 # ─── Markdown 渲染 ───────────────────────────────────────────────────────────
@@ -643,8 +986,11 @@ def cmd_sync(args):
     state = load_state(args.tool, args.session)
     meta = state.get("meta")
     if not meta:
-        # Session started before hooks were installed: build the page now.
-        cmd_start(args)
+        # Session started before this adapter existed: build the page now. `start` wants
+        # --title/--cwd, which the sync/close/push entry points do not define, so default them
+        # here instead of making every caller pass the full start namespace.
+        cmd_start(argparse.Namespace(tool=args.tool, session=args.session,
+                                     title=getattr(args, "title", None), cwd=getattr(args, "cwd", None)))
         state = load_state(args.tool, args.session)
         meta = state["meta"]
     # Local state is the only truth for progress; the page is rebuilt from the transcript.
@@ -811,6 +1157,53 @@ def cmd_search(args):
     return {"query": args.query, "scanned": len(candidates), "items": [rec for _, _, rec in scored[: args.limit]]}
 
 
+def push_inbox(tool, payload):
+    """Host adapters whose transcript is only readable from inside the host (DSH) pipe a
+    rendered document here. It is stored verbatim and read back by StdinReader."""
+    payload = payload or {}
+    session_id = payload.get("sessionId") or ""
+    if not session_id:
+        raise SyncError("push payload needs sessionId")
+    turns = payload.get("turns") or []
+    for t in turns:
+        for k in ("ordinal", "items"):
+            if k not in t:
+                raise SyncError("every turn needs %r" % k)
+    inbox = STATE_DIR / "inbox"
+    inbox.mkdir(parents=True, exist_ok=True)
+    p = inbox / ("%s__%s.json" % (tool, session_id))
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps({
+        "tool": tool, "sessionId": session_id,
+        "title": payload.get("title") or "", "cwd": payload.get("cwd") or "",
+        "parentSessionId": payload.get("parentSessionId"),
+        "subagents": payload.get("subagents") or [],
+        # Verbatim: adapters may attach their own keys (ZCode's turnId) that later pushes merge on.
+        "turns": turns,
+    }, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, p)
+    return {"tool": tool, "sessionId": session_id, "turns": len(turns), "inbox": str(p)}
+
+
+def cmd_push(args):
+    """`push --stdin --tool dsh` → store, then behave exactly like `sync` for that tool."""
+    raw = sys.stdin.read()
+    try:
+        payload = json.loads(raw) if raw.strip() else {}
+    except ValueError as e:
+        raise SyncError("push: stdin is not valid JSON (%s)" % e)
+    if not payload.get("sessionId"):
+        payload["sessionId"] = args.session
+    if payload.get("turns") or not (STATE_DIR / "inbox" / ("%s__%s.json" % (args.tool, payload["sessionId"]))).exists():
+        stored = push_inbox(args.tool, payload)
+    else:
+        # No turns in the body and an inbox already exists: keep it and only re-sync.
+        stored = {"tool": args.tool, "sessionId": payload["sessionId"], "turns": -1,
+                  "inbox": str(STATE_DIR / "inbox" / ("%s__%s.json" % (args.tool, payload["sessionId"])))}
+    args.session = stored["sessionId"]
+    return {"pushed": stored, "sync": cmd_sync(args)}
+
+
 def cmd_status(args):
     return {"state": load_state(args.tool, args.session), "slug": _slug(args.tool, args.session)}
 
@@ -831,6 +1224,14 @@ def main(argv):
         if name == "sync":
             sp.add_argument("--force", action="store_true", help="即使没有新回合也重写页面")
         sp.set_defaults(fn=fn)
+    sp = sub.add_parser("push", help="宿主适配器把渲染好的 turns 从 stdin 送入并同步（DSH 用）")
+    sp.add_argument("--tool", required=True, choices=TOOLS)
+    sp.add_argument("--session", help="stdin 为空对象时用它指定会话")
+    # sync may fall through to start for a session it has never seen, which reads these.
+    sp.add_argument("--title")
+    sp.add_argument("--cwd")
+    sp.add_argument("--force", action="store_true")
+    sp.set_defaults(fn=cmd_push)
     sp = sub.add_parser("list")
     sp.add_argument("--tool", help="只看某个工具（kimi-code / dsh / pi / zcode）")
     sp.add_argument("--state", default="all", choices=("live", "closed", "all"))

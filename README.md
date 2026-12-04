@@ -34,7 +34,17 @@
 
 | Skill | 功能 | 状态 |
 | --- | --- | --- |
-| [session-sync](skills/session-sync/) | 把会话实时同步到 Notion `wiki-sessions`，作为跨设备、跨 agent 的共享上下文库。每个会话一个活文档：会话开始自动建页，每轮对话结束自动回传，带设备信息、agent 工具、会话 id；**tower / swarm / 子 agent 的谱系**一并记录（主会话页有「子 agent」表格：id / 名字 / 角色 / 触发时间 / 回合数 / 任务）。`list`（本机注册表，瞬时）/ `list --remote`（看别的设备）/ `show` / `search`（精确子串，3 秒）/ 跨设备续接 | 0.1.0，Kimi Code 全自动（6 条 hooks）；DSH / pi / ZCode 的读取与续接命令通用，自动回传待接入。已在真实 tower 会话（108 回合 / 29 个子 agent）验证；凭据扫描命中即拒绝上传 |
+| [session-sync](skills/session-sync/) | 把会话实时同步到 Notion `wiki-sessions`，作为跨设备、跨 agent 的共享上下文库。每个会话一个活文档：会话开始自动建页，每轮对话结束自动回传，带设备信息、agent 工具、会话 id；**tower / swarm / 子 agent 的谱系**一并记录（主会话页有「子 agent」表格：id / 名字 / 角色 / 触发时间 / 回合数 / 任务）。`list`（本机注册表，瞬时）/ `list --remote`（看别的设备）/ `show` / `search`（精确子串）/ 跨设备续接 | 0.2.0，**四平台全自动**：Kimi Code（6 条 hooks）、DSH（[dsh-session-sync](plugins/dsh-session-sync/) 插件）、pi（[pi-session-sync](extensions/pi-session-sync/) extension）、ZCode（3 条 hooks）。四平台各用真实任务验证过端到端；真实 tower 会话（108 回合 / 29 个子 agent）；凭据扫描命中即拒绝上传 |
+
+`session-sync` 的核心是平台无关的 skill；每个平台的适配器只负责「何时触发 + 从哪读转录」：
+
+| 适配器 | 形态 | 位置 |
+| --- | --- | --- |
+| Kimi Code | 6 条 `[[hooks]]` | `~/.kimi-code/config.toml` |
+| DSH | host-only 插件 `dsh-session-sync` | [`plugins/dsh-session-sync/`](plugins/dsh-session-sync/) |
+| pi | extension `session-sync.ts` | [`extensions/pi-session-sync/`](extensions/pi-session-sync/) |
+| ZCode | 3 条 hooks + `zcode_hook.py` | `~/.zcode/cli/config.json` |
+
 
 ## 生成案例 / Showcase
 

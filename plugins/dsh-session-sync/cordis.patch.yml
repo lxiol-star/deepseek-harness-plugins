@@ -1,0 +1,4 @@
+# Add live Notion sync as one host-only entry; it needs no client (no UI, no slots).
+- insert:
+    - id: dsh-session-sync
+      name: dsh-session-sync

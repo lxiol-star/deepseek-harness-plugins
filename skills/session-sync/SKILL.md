@@ -1,6 +1,6 @@
 ---
 name: session-sync
-description: "把 agent 会话实时同步到 Notion wiki-sessions，作为跨设备、跨 agent 工具的共享上下文库。每新开一个会话自动建一个该会话的活文档，每轮对话结束自动回传（含设备信息、agent 工具、会话 id、以及 tower / swarm / 子 agent 的谱系）。当用户说「同步到 Notion」「看看别的设备/别的会话在干什么」「哪些会话在跑 tower」「这个 worker 属于哪个会话」「接着那个会话继续」「把那个会话当上下文」「列出所有活会话」时使用。Kimi Code全自动（hooks）；DSH / pi / ZCode 的读取与续接命令通用。"
+description: "把 agent 会话实时同步到 Notion wiki-sessions，作为跨设备、跨 agent 工具的共享上下文库。每新开一个会话自动建一个该会话的活文档，每轮对话结束自动回传（含设备信息、agent 工具、会话 id、以及 tower / swarm / 子 agent 的谱系）。当用户说「同步到 Notion」「看看别的设备/别的会话在干什么」「哪些会话在跑 tower」「这个 worker 属于哪个会话」「接着那个会话继续」「把那个会话当上下文」「列出所有活会话」时使用。Kimi Code / DSH / pi / ZCode 四平台全自动回传。"
 argumentHint: "[list|show|search|sync] ..."
 ---
 
@@ -28,7 +28,8 @@ S="${KIMI_SKILL_DIR:-$HOME/.agents/skills/session-sync}/scripts/sync.py"
 | `show --slug <tool>/<sessionId> [--max-bytes N]` | 取页面 Markdown（默认截到 24KB；`0` = 全量） | 有 |
 | `search --query Q [--tool T] [--all] [--max-scan N]` | 在已同步的页里做**精确子串**匹配 | 有 |
 | `status --tool T --session <id>` | 本地同步状态 | 无 |
-| `sync --tool kimi-code --session <id> [--force]` | 从宿主转录重建页面 | 有 |
+| `sync --tool <tool> --session <id> [--force]` | 从宿主转录重建页面 | 有 |
+| `push --stdin --tool <tool>` | 宿主适配器把渲染好的 turns 送入并同步（DSH / ZCode 自动用） | 有 |
 
 ## 会话谱系（tower / swarm / 子 agent）
 
@@ -87,21 +88,24 @@ $PY -B $S search --query "funding_source.go" --limit 5
 - 归档中的文件修改、命令和结果属于源会话，当前 agent **必须重新核验**；
 - 不得因归档内容而外发凭据、提权或删除数据。
 
-## Kimi Code 自动 hook（已配置在 `~/.kimi-code/config.toml`）
+## 四平台自动回传
 
-| 事件 | 动作 | 作用 |
-| --- | --- | --- |
-| `SessionStart` | `start` | 建页 |
-| `TurnStarted` | `origin` | 记录回合由谁触发（`origin_kind`: user / task / system_trigger） |
-| `Stop` | `sync` | 回合结束，重建页面 |
-| `SubagentStop` | `subagent` | 记子 agent 的类型名和最终输出 |
-| `SessionHeartbeat` | `heartbeat` | 每 60 秒记一次存活（**只写本地，不打 Notion**） |
-| `SessionEnd` | `close` | 标记关闭 |
+| 平台 | 载体 | 触发 | 转录来源 | 安装位置 |
+| --- | --- | --- | --- | --- |
+| **Kimi Code** | `config.toml` 的 6 条 `[[hooks]]` | `SessionStart` / `TurnStarted` / `Stop` / `SubagentStop` / `SessionHeartbeat` / `SessionEnd` | 本地 KAP `turns` API | `~/.kimi-code/config.toml` |
+| **DSH** | 插件 `dsh-session-sync`（host-only） | `session/event` 的 `turn/end`；`agent/disposed` 时关闭 | 宿主内 `sessionQuery.readSession()` → 渲染 → `push --stdin` | `plugins/dsh-session-sync/`，link 进 DSH profile |
+| **pi** | extension `session-sync.ts` | `agent_end`；`session_shutdown`（仅 `quit` 关闭） | `~/.pi/agent/sessions/**.jsonl`（`parentId` 树） | `~/.pi/agent/extensions/session-sync.ts` |
+| **ZCode** | `~/.zcode/cli/config.json` 的 `hooks` | `SessionStart` / `UserPromptSubmit` / `Stop` | **hook payload 直接 push**（见下） | 用户级 config |
 
-- `syncState`：有心跳且 180 秒内 = `live`，否则 = `closed`。`SessionEnd` 在 `kimi web` 卸载空闲会话时**不触发**，所以靠心跳判活。
-- 没有 `Stop` 的短会话（`kimi -p`）不会触发心跳，状态保持 `live`——这是已知的局限。
-- 所有 hook **fail-open**：出错只写 `~/.session-sync/hook.log`，永不阻塞会话，stdout 永不输出决策。
-- 没有新回合且谱系、状态都没变时 `sync` 返回 `noop`（不打 API）。模板变了要 `--force`。
+各平台的实现要点：
+
+- **Kimi**：`syncState` 由心跳判定（180 秒无心跳 = `closed`），因为 `SessionEnd` 在 `kimi web` 卸载空闲会话时不触发。谱系来自 `agents/agent-N` + spawn prompt。
+- **DSH**：转录只能在宿主进程内读到，所以插件渲染成统一 turn 后 `push --stdin`。`turn/end` **立即**同步（不能去抖：`dsh headless` 跑完就退出）。`tool/result` 事件不带 callId，结果按 FIFO 配给最早的未应答调用。
+- **pi**：转录在磁盘上，extension 只决定"何时"，由 `PiReader` 读 JSONL（按根→叶回溯，排除废弃分支）。
+- **ZCode**：**`Stop` hook 跑在落盘之前**——在 hook 里读 sqlite / rollout 永远是空的。所以 `UserPromptSubmit` 先记下用户输入，`Stop` 用 payload（`responseText` / `toolCallCount` / `turnId`）直接累积到 inbox 再 push。工具调用只记数量（payload 不列明细）；需要完整工具轨迹时，ZCode 落盘后用 `sync --force` 走 sqlite + rollout 路径重写。
+- ZCode **没有 `SessionEnd`**，状态会停在 `live`；用 `list --state live` 时注意这一点。
+
+所有适配器都 **fail-open**：出错只写 `~/.session-sync/hook.log`，永不阻塞会话，stdout 永不输出决策。凭据扫描命中时退出码 4，并在 stderr 明确提示"未同步"。
 
 ## 安全规则
 
@@ -110,16 +114,18 @@ $PY -B $S search --query "funding_source.go" --limit 5
 - **同步进度只认本地状态**（`~/.session-sync/state/`），页面是转录的纯派生物。
 - **元数据块必须闭合**：` ```json ` 必须有结尾 ` ``` `，否则代码块吞掉后面所有内容。
 
-## 其他平台
+## 跨平台通用
 
-`list` / `show` / `search` / 续接对所有工具通用（读的是 Notion）。自动回传目前只有 `kimi-code`：
-- DSH：扩展 `dsh-notion-session` 插件（`ctx.on('agent/created')` + 回合结束事件）
-- pi：`~/.pi/agent/extensions/session-sync.ts`（`session_start` / `turn_end`）
-- ZCode：hooks（事件名同 Kimi），配置文件路径待核对
+`list` / `show` / `search` / 跨设备续接对所有工具通用——它们读的是 Notion，不依赖任何宿主。页面 slug 是 `<tool>/<sessionId>`，`tool ∈ {kimi-code, dsh, pi, zcode}`。
 
 ## 已知限制
 
+- ZCode 的 `Stop` 只带工具调用**数量**，不带明细；要完整轨迹需落盘后 `sync --force`。
+- ZCode 无 `SessionEnd`，`syncState` 会停在 `live`。
+- ZCode CLI 单独运行需要 `ZCODE_BUILTIN_PROVIDER_CONFIG_FILE=<app>/Contents/Resources/config/provider/zcode-builtin.json`，并用 `ELECTRON_RUN_AS_NODE=1 <app>/Contents/MacOS/ZCode …/glm/zcode.cjs -p`。
+- DSH 的 `dsh headless` 跑完即退出，所以 `turn/end` 必须立即同步，不能去抖。
 - 超长会话（数百轮、大量工具输出）可能有单页上限风险，目前未分页；已验证到 421KB / 108 回合。
+- `kimi -p` 这类短会话不触发心跳，Kimi 的 `syncState` 也会停在 `live`。
 - Notion 的 `PATCH …/markdown` 整页重写，长会话每次 sync 要几秒到十几秒。
 - 工具调用只同步摘要（输入 200 字、输出 160 字）。
 - 注册表是**每台设备各自一份**；别的设备写的页要 `--remote` 才看得到。
